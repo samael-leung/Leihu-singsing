@@ -661,13 +661,13 @@ def export_take(d: Path, tid: str, opts: dict, out_base: Path, report) -> list[s
     y, sr, timing = mix_take(d, tid, opts)
     for f in ("wav", "mp3"):
         if f in fmts:
-            paths.append(str(export_audio(y, sr, out_base.with_suffix("." + f))))
+            paths.append(str(export_audio(y, sr, out_base.with_name(out_base.name + "." + f))))
     if "mp4" in fmts:
         report("準備影片", 0.15)
-        tmp = out_base.with_suffix(".mix.wav")
+        tmp = out_base.with_name(out_base.name + ".mix.wav")
         P.write_wav(tmp, y, sr)
         try:
-            paths.append(str(export_video(d, info, timing, title, tmp, out_base.with_suffix(".mp4"), report)))
+            paths.append(str(export_video(d, info, timing, title, tmp, out_base.with_name(out_base.name + ".mp4"), report)))
         finally:
             tmp.unlink(missing_ok=True)
     report("完成", 1.0)

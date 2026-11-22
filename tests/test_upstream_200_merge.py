@@ -168,6 +168,8 @@ class LiveFeatureTests(unittest.TestCase):
              patch.object(desktop.time, 'time', return_value=100), \
              patch.object(desktop.time, 'sleep', side_effect=[None, KeyboardInterrupt]):
             with self.assertRaises(KeyboardInterrupt): desktop.global_hotkeys(window)
-        self.assertEqual(user32.RegisterHotKey.call_count, len(HK.ACTIONS))
+        enabled = sum(bool(HK.parse(combo)) for combo in HK.current(P.load_config()).values())
+        self.assertEqual(user32.RegisterHotKey.call_count, enabled)
         window.evaluate_js.assert_called_once_with("window.liveHotkey && window.liveHotkey('play')")
-        self.assertEqual(len(json.loads((self.root / 'hotkeys_status.json').read_text())['ok']), len(HK.ACTIONS))
+        self.assertEqual(len(json.loads((self.root / 'hotkeys_status.json').read_text())['ok']), enabled)
+        self.assertEqual(HK.current({'hotkeys': {'prev-line': 'Ctrl+Alt+D'}})['prev-line'], 'Ctrl+Alt+D')
