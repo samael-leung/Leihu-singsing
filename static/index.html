@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>雷虎練唱台</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.ico">
 </head>
 <body>
 <header class="bar">
-  <span class="logo">雷虎練唱台<small id="ver">2.3.4</small></span>
+  <span class="logo">雷虎練唱台<small id="ver">2.3.6</small></span>
   <nav class="row">
     <button id="nav-lib" class="tab cur">歌曲庫</button>
     <button id="nav-practice" class="tab" disabled>練唱</button>
@@ -607,6 +608,7 @@
       <div class="field"><span>已安裝的離線功能</span><div id="mods" class="mods"></div></div>
     </div>
     <div class="set-pane" data-pane="audio" role="tabpanel" aria-label="聲音輸出" hidden>
+      <label class="row"><input id="cfg-songvol" type="checkbox"> 每首歌記住音軌音量（取消勾選時所有歌共用上次音量；原有設定保留）</label>
       <div class="field" id="out-field"><span>音樂輸出裝置（練唱、試聽的聲音從這裡播出）</span>
         <select id="cfg-out"><option value="">系統預設</option></select>
         <span class="hint">Discord「分享應用程式」分享這個桌面視窗時沒有聲音。要給朋友看畫面又聽到音樂，按下面的按鈕開一個直播分享用的練唱台視窗（外觀一樣），Discord 分享那個視窗，畫面和音樂會一起送出。</span>
@@ -618,7 +620,7 @@
     <div class="set-pane" data-pane="live" role="tabpanel" aria-label="直播" hidden>
       <div class="field">
         <label class="row"><input id="cfg-numlyr" type="checkbox"> 九宮格數字鍵對準歌詞：<b>1</b>＝上一句、<b>2</b>＝這一句、<b>3</b>＝下一句，改成從「現在」開始</label>
-        <span class="hint">練唱畫面在最前面時可用（播放中邊聽邊按最方便，暫停時也可以）。後面的句子要不要一起移動，照直播操作區「後面的句子一起移動」的勾選。練唱台不在最前面時，可以在下方全域快捷鍵設定「上一句對準」「這句對準」「下一句對準」。</span>
+        <span class="hint">練唱畫面在最前面時可用（播放中邊聽邊按最方便，暫停時也可以）。每次只移那一句，後面的句子不會跟著平移；只有撞到相鄰的句子時才會把它推開（推開的距離和原本的間隔相同）。練唱台不在最前面時，可以在下方全域快捷鍵設定「上一句對準」「這句對準」「下一句對準」。</span>
       </div>
       <div class="field hk-field">
         <label class="row"><input id="cfg-hotkeys" type="checkbox"> 全域快捷鍵：練唱台不在最前面時也能用（Stream Deck、巨集鍵盤可以直接綁）</label>

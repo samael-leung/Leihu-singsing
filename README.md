@@ -17,11 +17,11 @@
 
 ## Windows 安裝（windows-ai-choice）
 
-目前整合版 **2.3.4** 已合併上游 **2.3.3**（`7c5a4775d30a92cf3c4f3d0e94bf4b63f721d341`），只更新 `leihu-song-request-sync` 分支。保留所有既有功能並整合新功能；YouTube 單曲下載、歌名搜尋、Excel／CSV 批次匯入、播放清單匯入與 CSV 匯出維持直接可用，無須隱藏解鎖，也不受舊版 `yt_enabled=false` 設定影響。新增可點選／鍵盤操作的音訊匯入框、更多檔案選取格式、顯示卡記憶體判斷、記錄檔輪替／例行查詢降噪，以及搬移期間保留讀取。既有雙向點歌同步、模糊歌名／永久配對、點歌者、AI 選擇、音訊強制對齊、歌單匯出／回顧、歌曲庫搬移與先前全部自訂功能都保留。
+目前整合版 **2.3.6** 已合併上游 **2.3.5**（`6ee0964`），只更新 `leihu-song-request-sync` 分支。保留所有既有功能並整合新功能；YouTube 單曲下載、歌名搜尋、Excel／CSV 批次匯入、播放清單匯入與 CSV 匯出維持直接可用，無須隱藏解鎖，也不受舊版 `yt_enabled=false` 設定影響。新增可點選／鍵盤操作的音訊匯入框、更多檔案選取格式、顯示卡記憶體判斷、記錄檔輪替／例行查詢降噪，以及搬移期間保留讀取。既有雙向點歌同步、模糊歌名／永久配對、點歌者、AI 選擇、音訊強制對齊、歌單匯出／回顧、歌曲庫搬移與先前全部自訂功能都保留。
 
-到 [installer/releases](installer/releases) 下載 `LeihuLiantai-windows-ai-choice-2.3.4-Setup.exe`。安裝到可寫入的資料夾，首次開啟後選擇 AI 模式。安裝程式先準備 Python、音訊套件及 UVR／Whisper；這一步不會下載 Ollama 或本機語言模型。已有安裝請關閉程式，安裝到原位置並選「更新」，保留歌曲、錄音與設定。
+到 [installer/releases](installer/releases) 下載 `LeihuLiantai-windows-ai-choice-2.3.6-Setup.exe`。安裝到可寫入的資料夾，首次開啟後選擇 AI 模式。安裝程式先準備 Python、音訊套件及 UVR／Whisper；這一步不會下載 Ollama 或本機語言模型。已有安裝請關閉程式，安裝到原位置並選「更新」，保留歌曲、錄音與設定。
 
-已安裝 Windows AI 選擇版 1.4.4～2.3.4 者，使用 `LeihuLiantai-windows-ai-choice-2.3.4-Update.exe` 即可更新至本版；先儲存錄音、關閉程式，再選原安裝資料夾。這個程式更新檔不下載或重裝 Python、套件、模型，也不修改歌曲、錄音與設定。尚未完成安裝或更舊版本請使用完整 Setup.exe。
+已安裝 Windows AI 選擇版 1.4.4～2.3.6 者，使用 `LeihuLiantai-windows-ai-choice-2.3.6-Update.exe` 即可更新至本版；先儲存錄音、關閉程式，再選原安裝資料夾。這個程式更新檔不下載或重裝 Python、套件、模型，也不修改歌曲、錄音與設定。尚未完成安裝或更舊版本請使用完整 Setup.exe。
 
 本機模式按「儲存」後才會沿用或安裝 Ollama、自動選模、下載並驗證回覆。下載中斷可再次儲存續傳。Ollama 官方 Windows 安裝檔會驗證 Authenticode 簽章，不會繞過驗證。API 模式不需要 Ollama，也不會下載本機語言模型。
 
@@ -126,6 +126,10 @@ Windows 安裝檔以 `sh installer/build.sh` 建置，需要 NSIS。Mac 請使�
 
 對應記錄儲存在本機 `song-request-links.json`，不含密鑰且不會上傳 Git；更新程式不會覆蓋它。反向選歌會優先使用記住的歌名，或比對點歌系統的歌曲清單，保留原本歌名、點歌者與調音，避免新增重複項目。歌曲仍須先匯入並完成旋律分析；沒有新增下載或分析步驟。選歌當下不記錄歷史，唱完才依點歌系統規則記錄。建議只開啟一個同步視窗，兩個專案皆須更新到整合分支最新版。
 
+## 整合版 2.3.6
+
+合併上游 2.3.4／2.3.5：羅馬拼音點詞修改、歌詞移動間距／九宮格逐句移動、歌詞時間搜尋延長至 120 秒與標題／資訊行識別、高品質模型備援／損壞檔核對、未完成歌曲補做、自動補找歌詞、新圖示及跨視窗音量記憶。保留每首歌音量記憶（預設啟用），可在聲音輸出設定取消勾選，使用共用音量；舊設定不刪除。保留所有先前自訂功能與修正，YouTube 維持直接可用。
+
 ## 整合版 2.3.4
 
 合併上游 2.3.3 的處理佇列跨重開保存、日文讀音單處／整首修改、九宮格 1／2／3 對準歌詞、錄音起音對齊及匯出同名自動編號。修正原始檔已清除後恢復匯入、含句點歌名的錄音匯出編號與切歌後讀音編輯競爭；新佇列檔視為使用者資料，更新／保留資料解除安裝不刪除，完整移除時才清除。保留所有既有功能與修正，YouTube 維持直接可用。
@@ -150,6 +154,6 @@ Windows 安裝檔以 `sh installer/build.sh` 建置，需要 NSIS。Mac 請使�
 
 1.6.9 的程式內更新提示與一鍵更新只讀取本儲存庫 `leihu-song-request-sync` 分支的 `installer/releases/update.json`，使用程式更新檔並核對大小及 SHA-256，不會安裝原作者版本而失去同步或 AI 選擇功能。已建立 `secure-runtime` 的安裝亦可使用。開發原始碼環境只顯示下載連結。建置時會產生對應的更新資訊，發佈時須將它與同版 Update.exe 一起提交。
 
-目前點歌系統上游已確認為 [sheng7337/twitch-song-request-system](https://github.com/sheng7337/twitch-song-request-system)（2026.11-2，333337d）。已將此版本合併至你的點歌系統 leihu-song-request-sync 分支，並更新 [404 相容修復包](repair/song-request-sync/README.md)，可直接套用在 E:\songRequest 的原作者 ZIP 安裝。該修復只修改點歌端；使用整合版 2.3.2 亦可沿用；原生雷虎匯入、下載、歌詞與其他功能保留。
+目前點歌系統上游已確認為 [sheng7337/twitch-song-request-system](https://github.com/sheng7337/twitch-song-request-system)（2026.11-3，fa90879）。已將此版本合併至你的點歌系統 leihu-song-request-sync 分支，並更新 [404 相容修復包](repair/song-request-sync/README.md)，可直接套用在 E:\songRequest 的原作者 ZIP 安裝。該修復只修改點歌端；使用整合版 2.3.2 亦可沿用；原生雷虎匯入、下載、歌詞與其他功能保留。
 
 直播模式的待唱清單載入下一首時，也會沿用雙向同步傳送到點歌系統；保留已點歌曲的點歌者與 KEY。旋律譜匯出至系統「下載／雷虎練唱台／歌名 旋律譜（手機或 A4）」資料夾，不改寫歌曲與歌詞。全域快捷鍵使用 Windows 內建 RegisterHotKey，瀏覽器開啟時可使用畫面上的直播控制；不需額外快捷鍵軟體。快捷鍵與本場歌單分別儲存於 config.json 和 setlist.json，更新時保留。

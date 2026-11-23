@@ -96,13 +96,13 @@ class Upstream210Tests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ['tasklist', '/FO', 'CSV', '/NH'])
 
     def test_upgrade_skips_already_upgraded_and_queued_songs(self):
-        songs = [dict(id='new', steps={'separate': True}, separation='uvr'),
-                 dict(id='done', steps={'separate': True, 'pitch': True}, separation='uvr', vocal_model='bs_roformer'),
-                 dict(id='queued', steps={'separate': True}, separation='uvr')]
+        songs = [dict(id='new', steps={'import': True, 'separate': True}, separation='uvr'),
+                 dict(id='done', steps={'import': True, 'separate': True, 'pitch': True}, separation='uvr', vocal_model='bs_roformer'),
+                 dict(id='queued', steps={'import': True, 'separate': True}, separation='uvr')]
         with patch.object(P, 'hqv_ready', return_value=True), \
              patch.object(P, 'vocal_model', return_value=P.HQ_VOCAL), \
              patch.object(P, 'list_songs', return_value=songs), \
-             patch.object(web.jobs, 'find', side_effect=lambda kind, sid, label: 'job' if sid == 'queued' else None), \
+             patch.object(web.jobs, 'active', return_value=[{'kind': 'process', 'song': 'queued'}]), \
              patch.object(web.jobs, 'submit') as submit:
             result = self.client.post('/api/upgrade-separation', json={})
         self.assertEqual(result.json['queued'], 1)

@@ -1,6 +1,8 @@
 # 使用者資料（含 API 金鑰、歌曲、用量紀錄），不要上傳
 config.json
 config.json.*.tmp
+ui_prefs.json
+ui_prefs.json.*.tmp
 /queue.json
 /queue.json.*.tmp
 usage*.json.*.tmp

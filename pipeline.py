@@ -1484,6 +1484,48 @@ HQV_FILES = {k: MODEL_FILES[k] for k in (HQ_VOCAL, _HQ_VOCAL_YAML)}
 HQV_DL = {"state": "idle", "got": 0, "total": HQV_FILES[HQ_VOCAL][0], "error": ""}
 
 
+STD_VOCAL = "UVR-MDX-NET-Inst_HQ_3.onnx"
+_HQ_FAIL = {"vocal": 0, "kara": 0}   # 這次執行中高品質模型失敗幾次；連續失敗 2 次就先不用（重開練唱台再試）
+
+
+def _hq_fail_note(d: Path, what: str, e: Exception) -> None:
+    msg = f"高品質{what}分離模型無法使用，這首改用標準模型：{str(e)[:160]}"
+    with _META_LOCK:
+        meta = read_meta(d)
+        meta["notes"] = [x for x in meta.get("notes", []) if not x.startswith(f"高品質{what}分離模型無法使用")] + [msg]
+        write_meta(d, meta)
+_MODEL_CHECKED: set = set()
+
+
+def _check_model_file(name: str) -> None:
+    """模型載入失敗時核對檔案（大小、SHA-256），不對就刪掉讓下次重新下載。每個模型一次執行只核對一次。"""
+    spec = MODEL_FILES.get(name)
+    p = MODELS / "uvr" / name
+    if not spec or not p.exists() or name in _MODEL_CHECKED:
+        return
+    _MODEL_CHECKED.add(name)
+    size, sha, _ = spec
+    try:
+        bad = (size and p.stat().st_size != size) or (sha and _sha256(p) != sha)
+    except OSError:
+        bad = False
+    if bad:
+        print(f"[separate] 模型檔 {name} 核對不正確，已刪除，下次會重新下載", flush=True)
+        p.unlink(missing_ok=True)
+        for tr in (HQV_DL, HQ_DL):
+            tr.update(state="idle")
+    # 設定檔（yaml）也一起看：下載到錯誤頁面時會是 HTML
+    for cfgname, (csize, csha, _) in MODEL_FILES.items():
+        if cfgname.endswith(".yaml") and name.rsplit(".", 1)[0] in cfgname:
+            cp = MODELS / "uvr" / cfgname
+            try:
+                if cp.exists() and ((csha and _sha256(cp) != csha) or cp.read_bytes()[:20].lstrip().startswith(b"<")):
+                    print(f"[separate] 設定檔 {cfgname} 不正確，已刪除", flush=True)
+                    cp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def hqv_ready() -> bool:
     return _files_ready(HQV_FILES)
 
@@ -1751,7 +1793,7 @@ def hqv_status() -> dict:
 def vocal_model(cfg: dict) -> str:
     """要用的人聲／伴奏分離模型。高品質模型還沒下載好時，這首先用標準模型，模型在背景下載。"""
     q = cfg.get("vocal_quality", "auto")
-    if q == "high" or (q == "auto" and cuda_ok()):
+    if (q == "high" or (q == "auto" and cuda_ok())) and _HQ_FAIL["vocal"] < 2:
         if hqv_ready():
             return HQ_VOCAL
         start_hqv_download()
@@ -1761,7 +1803,7 @@ def vocal_model(cfg: dict) -> str:
 def karaoke_model(cfg: dict) -> str:
     """要用的主唱／合音分離模型。高品質模型還沒下載好時，這首先用標準模型，模型在背景下載。"""
     q = cfg.get("karaoke_quality", "auto")
-    if q == "high" or (q == "auto" and cuda_ok()):
+    if (q == "high" or (q == "auto" and cuda_ok())) and _HQ_FAIL["kara"] < 2:
         if hq_ready():
             return HQ_KARAOKE
         start_hq_download()
@@ -2094,7 +2136,36 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     ensure_model(vmodel, _dl_report(report, "人聲分離模型", 0.07))
     vlabel = "分離人聲與伴奏" + ("（直播中：CPU 輕量處理，下播後自動補做高品質）" if cpu else "") + ("（高品質）" if vhq else "（高品質模型下載中，這首先用標準模型）" if HQV_DL["state"] == "downloading" else "")
     report(vlabel, 0.08)
-    outs = _separate(vmodel, stem_path(d, "mix"), tmp, overlap, autocast, vlabel, report, 0.08, 0.26, cpu)
+    try:
+        try:
+            outs = _separate(vmodel, stem_path(d, "mix"), tmp, overlap, autocast, vlabel, report, 0.08, 0.26, cpu)
+        except JobCancelled:
+            raise
+        except Exception as e:
+            if not (vhq and autocast) or "out of memory" in str(e).lower() or "GpuStalled" in type(e).__name__:
+                raise
+            _AUTOCAST["bad"] = True   # 混合精度在這張顯示卡上出問題：之後都改用一般精度
+            log_error("autocast vocal separation", e)
+            outs = _separate(vmodel, stem_path(d, "mix"), tmp, overlap, False, vlabel, report, 0.08, 0.26, cpu)
+    except JobCancelled:
+        raise
+    except Exception as e:
+        if not vhq or type(e).__name__ == "GpuStalled":
+            raise
+        # 2.3.5：高品質人聲模型載入或執行失敗（模型檔損壞、顯示卡不支援…）：改用標準模型，不要整首退回聲像分離。
+        # 模型檔核對不過就刪掉，下次會重新下載
+        print(f"[separate] 高品質人聲分離失敗，改用標準模型：{type(e).__name__}: {e}", flush=True)
+        log_error("hq vocal separation", e)
+        _check_model_file(vmodel)
+        _HQ_FAIL["vocal"] += 1
+        _hq_fail_note(d, "人聲", e)
+        vmodel, vhq = cfg.get("separation_model") or STD_VOCAL, False
+        vlabel = "分離人聲與伴奏（高品質模型失敗，這首先用標準模型）"
+        report(vlabel, 0.08)
+        ensure_model(vmodel, _dl_report(report, "人聲分離模型", 0.07))
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
+        outs = _separate(vmodel, stem_path(d, "mix"), tmp, overlap, autocast, vlabel, report, 0.08, 0.26, cpu)
     update_meta(d, vocal_model="bs_roformer" if vhq else "mdx")   # 之後可以找出還沒用新模型處理的歌
     voc = tmp / "vocals_only.wav"
     _pick(outs, "vocals").replace(voc)
@@ -2130,6 +2201,10 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
             raise
         # 高品質模型下載失敗或顯示卡記憶體不夠：改用標準模型，不要整首失敗
         print(f"[separate] 高品質主唱分離失敗，改用標準模型：{type(e).__name__}: {e}", flush=True)
+        if "out of memory" not in str(e).lower():
+            _check_model_file(HQ_KARAOKE)
+            _HQ_FAIL["kara"] += 1
+            _hq_fail_note(d, "主唱", e)
         kara = cfg["karaoke_model"]
         report("把人聲分成主唱與合音（標準）", 0.35)
         ensure_model(kara, _dl_report(report, "主唱分離模型", 0.35))
@@ -2240,7 +2315,8 @@ def step_separate(d: Path, cfg: dict, report) -> None:
         meta["steps"]["separate"] = True
         meta["separation"] = method
         meta["acapella"] = acap
-        meta["notes"] = [x for x in meta.get("notes", []) if "分離" not in x] + notes
+        meta["notes"] = [x for x in meta.get("notes", []) if "分離" not in x or
+                         (x.startswith("高品質") and "分離模型無法使用" in x)] + notes
         write_meta(d, meta)
 
 
@@ -4042,9 +4118,21 @@ def clean_lrc(text: str, track: str = "", artist: str = "") -> str:
     """去掉作詞作曲等資訊行、「歌手 - 歌名」標題行與空白行。"""
     out = []
     title_lines = {f"{artist} - {track}", f"{track} - {artist}"} if track and artist else set()
+
+    def n(s: str) -> str:
+        s = re.sub(r"\(.*?\)|（.*?）", "", s or "")
+        return "".join(ch for ch in s.lower() if ch.isalnum())
+    T, A = n(track), n(artist)
+
+    def title_line(body: str) -> bool:
+        # 2.3.5：「巴黎草莓 - 許茹芸 (Valen Hsu)」這種標題行，歌手名後面多了英文名也要認得
+        sides = re.split(r"\s+[-–—]\s+", body)
+        if len(sides) != 2:
+            return False
+        return any(q and ((T and (q in T or T in q)) or (A and (q in A or A in q))) for q in map(n, sides))
     for line in (text or "").splitlines():
         body = re.sub(r"\[[^\]]*\]", "", line).strip()
-        if not body or _CREDIT.match(body) or body in title_lines or \
+        if not body or _CREDIT.match(body) or body in title_lines or title_line(body) or \
                 re.match(r"^\[(ti|ar|al|by|offset|length|re|id|hash|sign|qq|total):", line, re.I):
             continue
         out.append(line.strip())
@@ -4067,7 +4155,7 @@ def similarity(recognized: str, candidate: str) -> float | None:
     return round(sum(x.size for x in m.get_matching_blocks()) / len(a), 3)
 
 
-USER_AGENT = "LeihuLiantai/2.3.4 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
+USER_AGENT = "LeihuLiantai/2.3.6 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
 
 
 def _http_json(url: str, headers: dict | None = None, timeout: int = 8):
@@ -4495,10 +4583,14 @@ def voice_fit(times: list[float], d: Path, cand_dur: float | None = None, dur: f
         return float(np.exp(-(dist ** 2) / (2 * 0.3 ** 2)).sum())
     base = fit(ts)
     best = (base, 1.0, 0.0)
-    # 1.6.8：MV 版前奏常常長很多，範圍放寬到 ±60 秒；先每 0.25 秒粗找，再在最佳位置附近每 0.02 秒細找
+    t0 = float(ts.min())
+    # 1.6.8：MV 版前奏常常長很多，範圍放寬（2.3.5：往後最多 120 秒）；先每 0.25 秒粗找，再在最佳位置附近每 0.02 秒細找
+    # 2.3.5：不能把任何一句移到 0 秒以前——以前會被擠在 0 秒、好幾句黏在一起（〈オーケストラ〉前 6 句）
     for sc in scales:
-        coarse = max(((fit(ts * sc + off), float(off)) for off in np.arange(-60, 60.01, 0.25)))
-        for off in np.arange(coarse[1] - 0.5, coarse[1] + 0.501, 0.02):
+        lo = max(-60.0, -t0 * sc - 0.3)
+        hi = 120.0   # THE FIRST TAKE、現場版開頭常有一分鐘以上的講話（〈オーケストラ〉約 66 秒）
+        coarse = max(((fit(ts * sc + off), float(off)) for off in np.arange(lo, hi + 0.01, 0.25)))
+        for off in np.arange(max(lo, coarse[1] - 0.5), coarse[1] + 0.501, 0.02):
             v = fit(ts * sc + off)
             if v > best[0] + 1e-9:
                 best = (v, sc, round(float(off), 2))
