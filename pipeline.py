@@ -1846,7 +1846,8 @@ def harmony_ratio(d: Path) -> float | None:
     return round(float(np.sqrt(np.sum(br[voiced] ** 2) / np.sum(lr[voiced] ** 2))), 3)
 
 
-LEAD_FIX_V = 2   # 主唱補回的判斷方式版本：改了判斷方式就加一，舊歌會重新檢查一次
+LEAD_FIX_V = 3   # 主唱補回的判斷方式版本：改了判斷方式就加一，舊歌會重新檢查一次
+# 3（2.3.6）：整段搬回只算有歌詞的地方；沒有歌詞的間奏、前奏、尾奏不搬（以前會被搬到主唱，關掉主唱時那段跟著變小聲）
 SPLIT_NOTE = "主唱和合音可能沒分好"
 
 
@@ -1865,10 +1866,21 @@ def _lyric_spans(d: Path) -> list[tuple[float, float]]:
         if not tx or re.fullmatch(r"[（(].*[)）]", tx) or ":" in tx[:8] or "：" in tx[:8]:
             continue   # 空白、整句括號、「作詞：」這類資訊行
         end = rows[i + 1]["t"] if i + 1 < len(rows) else r["t"] + 5
-        end = min(end, r["t"] + 8)
+        # 2.3.6：依字數估這句大概唱多久，句子後面接間奏時不會把間奏也算進這句
+        cjk = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", tx))
+        words = len(re.findall(r"[A-Za-z']+", tx))
+        end = min(end, r["t"] + 8, r["t"] + 1.5 + 0.5 * cjk + 0.45 * words)
         if end - r["t"] >= 1.0:
             out.append((r["t"], end))
     return out
+
+
+def _span_mask(spans, n: int, pad: float = 0.0) -> np.ndarray:
+    """每 0.1 秒一格：這格在不在歌詞句子裡（前後多算 pad 秒）。"""
+    m = np.zeros(n, dtype=bool)
+    for st, en in spans or []:
+        m[max(0, int((st - pad) * 10)):min(n, int((en + pad) * 10) + 1)] = True
+    return m
 
 
 def _lead_gap_gain(lead_m: np.ndarray, back_m: np.ndarray, sr: int,
@@ -1893,7 +1905,10 @@ def _lead_gap_gain(lead_m: np.ndarray, back_m: np.ndarray, sr: int,
     if ref <= 1e-5:
         return None, 0.0, stats
     blk = np.zeros(len(ls), dtype=np.float32)
-    cand = (bs > 0.12 * ref) & (ls < 0.1 * bs)
+    if not spans:
+        return None, 0.0, stats   # 2.3.6：沒有歌詞時間就不搬（分不出是唱歌詞還是間奏的和聲、樂器）
+    sung = _span_mask(spans, len(ls), pad=0.5)
+    cand = (bs > 0.12 * ref) & (ls < 0.1 * bs) & sung
     i = 0
     while i < len(cand):
         if not cand[i]:
@@ -1963,12 +1978,59 @@ def fix_lead_gaps(d: Path) -> float:
     return sec
 
 
+def undo_misplaced_lead(d: Path) -> float:
+    """2.3.6：以前（主唱補回第 2 版）會把沒有歌詞的間奏、前奏、尾奏整段搬到主唱，
+    關掉主唱時那段就跟著不見。被搬過的地方合音軌會是完全無聲，找出這些地方裡不在歌詞句子內的，
+    把聲音從主唱搬回合音。回傳搬回幾秒。"""
+    lp, bp = stem_path(d, "lead"), stem_path(d, "back")
+    if not lp.exists() or not bp.exists():
+        return 0.0
+    lead, back = read_audio(lp), read_audio(bp)
+    n = min(lead.shape[-1], back.shape[-1])
+    lead, back = lead[..., :n], back[..., :n]
+    H = SR // 10
+    F = n // H
+    if F < 50:
+        return 0.0
+    bmax = np.abs(back[..., :F * H]).reshape(-1, F, H).max(axis=(0, 2)) if back.ndim == 2 \
+        else np.abs(back[:F * H]).reshape(F, H).max(axis=1)
+    lm = lead.mean(axis=0) if lead.ndim == 2 else lead
+    lr = np.sqrt(np.mean(lm[:F * H].reshape(F, H) ** 2, axis=1))
+    ref = float(np.percentile(lr, 95)) or 1e-4
+    moved = (bmax < 1e-6) & (lr > max(1e-4, 0.03 * ref))
+    undo = moved & ~_span_mask(_lyric_spans(d), F, pad=0.5)
+    blk = np.zeros(F, dtype=np.float32)
+    i = 0
+    while i < F:
+        if not undo[i]:
+            i += 1
+            continue
+        j = i
+        while j < F and undo[j]:
+            j += 1
+        if j - i >= 5:   # 0.5 秒以上才算
+            blk[max(0, i - 3):min(F, j + 3)] = 1.0   # 連當初 0.3 秒的淡入淡出一起搬回
+        i = j
+    sec = float((blk > 0).sum()) / 10
+    if sec < 1.0:
+        return 0.0
+    fade = np.convolve(blk, np.ones(3) / 3, "same")
+    g = np.interp(np.arange(n), np.arange(F) * H + H / 2, fade).astype(np.float32)
+    save_stem(d, "back", back + lead * g)
+    save_stem(d, "lead", lead * (1 - g))
+    print(f"[separate] {d.name}：{sec:.0f} 秒沒有歌詞的段落之前被搬到主唱，已搬回合音", flush=True)
+    return sec
+
+
 def lead_fix_job(song_id: str, after=None):
-    """舊歌：主唱被分到合音的段落搬回主唱，再重新分析旋律（不用重新分離）。"""
+    """舊歌：主唱被分到合音的段落搬回主唱，再重新分析旋律（不用重新分離）。
+    2.3.6：先把以前誤搬到主唱的間奏、尾奏搬回合音，再用新的判斷檢查一次。"""
     def run(report):
         d = song_dir(song_id)
         report("檢查主唱有沒有被分到合音", 0.05)
-        if fix_lead_gaps(d) > 0:
+        meta = read_meta(d)
+        undone = undo_misplaced_lead(d) if (meta.get("lead_fix") or 0) < 3 and (meta.get("lead_fix_sec") or 0) > 0 else 0.0
+        if fix_lead_gaps(d) > 0 or undone > 0:
             step_pitch(d, load_config(), report)
             if after:
                 after(song_id)
@@ -1976,8 +2038,16 @@ def lead_fix_job(song_id: str, after=None):
 
 
 def _lrc_stamp(d: Path) -> float:
+    """歌詞「時間」的指紋：只改字（例如修正轉繁體的用字）不算換歌詞，不用重新檢查主唱。"""
+    import zlib
     p = d / "lyrics.lrc"
-    return round(p.stat().st_mtime, 1) if p.exists() else 0.0
+    if not p.exists():
+        return 0.0
+    times = [row["t"] for row in parse_lrc(p.read_text("utf-8")) if row["t"] is not None]
+    if not times:
+        return 0.0
+    key = ",".join(f"{float(t):.2f}" for t in times)
+    return float(zlib.crc32(key.encode()))
 
 
 def lead_fix_needed(meta: dict) -> bool:
@@ -2678,21 +2748,85 @@ def is_japanese(text: str) -> bool:
     return kana >= 3 and kana >= 0.15 * (kana + han)
 
 
+_S2TW = None
+_SIMP_CACHE: dict = {}
+# 「回」在台灣幾乎都寫「回」；OpenCC 會把「回路」「回响」等詞換成「迴」，連「擠回路邊」也被斷成「擠／迴路／邊」。
+# 只有這些詞照慣例保留「迴」，其他一律改回原本的「回」
+_HUI_KEEP = ("輪迴", "巡迴", "迂迴", "迴旋", "迴盪", "迴蕩", "迴響", "迴廊", "迴避", "迴轉", "迴紋", "迴腸",
+             "千迴百轉", "百轉千迴", "峰迴路轉", "迴光返照", "迴音")
+
+
+def _s2tw():
+    global _S2TW
+    if _S2TW is None:
+        from opencc import OpenCC
+        for conf in ("s2tw", "s2tw.json"):
+            try:
+                _S2TW = OpenCC(conf)
+                break
+            except Exception:
+                continue
+    return _S2TW
+
+
+def _has_simplified(line: str, cc) -> bool:
+    """這一行有沒有簡體字（單一個字轉換後會變的字，例如「说」「们」）。全是繁體或中簡共用字的行就不轉。"""
+    for ch in line:
+        if not ("\u3400" <= ch <= "\u9fff"):
+            continue
+        v = _SIMP_CACHE.get(ch)
+        if v is None:
+            v = _SIMP_CACHE[ch] = cc.convert(ch) != ch
+        if v:
+            return True
+    return False
+
+
+def fix_hui(src: str, out: str) -> str:
+    """轉換前是「回」、轉換後變成「迴」的地方改回「回」（保留「輪迴」「巡迴」這類慣用「迴」的詞）。"""
+    if "迴" not in out or len(src) != len(out):
+        return out
+    keep = set()
+    for w in _HUI_KEEP:
+        for m in re.finditer(w, out):
+            keep.update(range(m.start(), m.end()))
+    return "".join("回" if (c == "迴" and src[i] == "回" and i not in keep) else c for i, c in enumerate(out))
+
+
 def to_taiwan(text: str) -> str:
     if is_japanese(text):
         return text
     try:
-        from opencc import OpenCC
+        cc = _s2tw()
     except ImportError:
         return text
+    if cc is None:
+        return text
     # 只做簡體→繁體的字形轉換（s2tw）。以前用的 s2twp 還會把詞換成台灣慣用語
-    # （例如「信息→資訊」「出租車→計程車」），會改到歌詞原本的用字，所以不用
-    for conf in ("s2tw", "s2tw.json"):
-        try:
-            return OpenCC(conf).convert(text)
-        except Exception:
+    # （例如「信息→資訊」「出租車→計程車」），會改到歌詞原本的用字，所以不用。
+    # 2.3.6：一行一行看，本來就是繁體的行完全不動（線上歌詞很多已經是繁體，
+    # 再轉一次反而會被詞庫改字，例如「擠回路邊」→「擠迴路邊」）；有簡體字的行才轉
+    out = []
+    for line in text.split("\n"):
+        if not _has_simplified(line, cc):
+            out.append(line)
             continue
-    return text
+        try:
+            out.append(fix_hui(line, cc.convert(line)))
+        except Exception:
+            out.append(line)
+    return "\n".join(out)
+
+
+def fix_hui_text(text: str) -> str:
+    """修正舊版已經存下來的「迴」（2.3.6 以前轉換時誤改的）：沒有對照的原文，只能看詞。"""
+    if "迴" not in text:
+        return text
+    keep = set()
+    for w in _HUI_KEEP:
+        for m in re.finditer(w, text):
+            keep.update(range(m.start(), m.end()))
+    return "".join("回" if (c == "迴" and i not in keep) else c for i, c in enumerate(text))
 
 
 def _whisper_model(cfg):
@@ -3553,7 +3687,7 @@ def live_status(cfg: dict | None = None) -> dict:
 
 
 # 直播中要先停住的背景工作（使用者沒有在等結果的）
-LIVE_BACKGROUND = {"upgrade", "fine", "compact", "max", "leadfix"}
+LIVE_BACKGROUND = {"upgrade", "fine", "compact", "max", "leadfix", "resume"}
 
 
 class JobDeferred(JobCancelled):
@@ -4155,7 +4289,7 @@ def similarity(recognized: str, candidate: str) -> float | None:
     return round(sum(x.size for x in m.get_matching_blocks()) / len(a), 3)
 
 
-USER_AGENT = "LeihuLiantai/2.3.6 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
+USER_AGENT = "LeihuLiantai/2.3.7 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
 
 
 def _http_json(url: str, headers: dict | None = None, timeout: int = 8):
@@ -4245,6 +4379,169 @@ def search_kugou(query: str, limit: int = 5) -> list[dict]:
                     "album": song.get("album_name") or "", "duration": dur or None,
                     "synced": synced if re.search(r"\[\d+:\d+", synced) else "", "plain": plain})
     return out
+
+
+# ── 2.3.6：修正 11/13 以前用 s2twp 轉繁體留下的用詞錯誤 ─────────────────────────────
+# s2twp 除了轉字形，還會把詞換成台灣「電腦用語」：窗口→視窗、打開→開啟、循環→迴圈、支持→支援、
+# 保存→儲存、信息→資訊……歌詞裡的「窗口」「打開」就被改壞。舊的轉換結果沒有留原文，
+# 所以重新抓一次當初套用的那份線上歌詞原文，比對「舊轉法」和「現在的轉法」差在哪幾個詞，
+# 只把歌詞檔裡還是舊轉法的那幾處改回來（使用者調過的時間、改過的字不會動）。
+
+def legacy_lyric_files(d: Path, include_auto: bool = False) -> list[Path]:
+    """Only repair automatic lyrics; retain active manual/provider/forced-alignment versions."""
+    names = ["lyrics_online.lrc"]
+    if read_meta(d).get("lyrics_source") in (None, "online", "whisper"):
+        names.insert(0, "lyrics.lrc")
+        if include_auto:
+            names.append("lyrics_auto.lrc")
+    return [d / name for name in names if (d / name).exists()]
+
+
+def repair_lyric_file(p: Path, before: str, after: str, reason: str) -> bool:
+    """Back up exact bytes, preserve CRLF, and skip files edited during the network lookup."""
+    if before == after:
+        return False
+    with _META_LOCK:
+        if p.name == "lyrics.lrc" and p not in legacy_lyric_files(p.parent):
+            return False
+        raw = p.read_bytes()
+        if raw.decode("utf-8").replace("\r\n", "\n") != before.replace("\r\n", "\n"):
+            return False
+        backup = p.with_name(p.name + f".before-{reason}.bak")
+        try:
+            with backup.open("xb") as stream:
+                stream.write(raw)
+        except FileExistsError:
+            pass
+        if b"\r\n" in raw:
+            after = after.replace("\r\n", "\n").replace("\n", "\r\n")
+        atomic_write_text(p, after)
+    return True
+
+def has_tw_terms(text: str) -> bool:
+    """文字裡有沒有 s2twp 會換成的台灣用語（例如「視窗」「開啟」「迴圈」）。"""
+    try:
+        from opencc import OpenCC
+        return OpenCC("tw2sp").convert(text) != OpenCC("tw2s").convert(text)
+    except Exception:
+        return False
+
+
+def fetch_lyric_by_id(cand: dict) -> str:
+    """依候選的 id 重新抓歌詞原文（還沒轉繁體的）。抓不到回傳空字串。"""
+    import base64
+    import urllib.parse
+    cid = str(cand.get("id") or "")
+    src, _, key = cid.partition(":")
+    if src == "lrclib":
+        it = _http_json(f"https://lrclib.net/api/get/{key}", timeout=12) or {}
+        return clean_lrc(it.get("syncedLyrics") or "") or (it.get("plainLyrics") or "")
+    if src == "netease":
+        lyr = _http_json(f"https://music.163.com/api/song/lyric?id={key}&lv=1&kv=1&tv=-1",
+                         {"Referer": "https://music.163.com/"}) or {}
+        return clean_lrc((lyr.get("lrc") or {}).get("lyric") or "")
+    if src == "kugou":
+        dur = int(float(cand.get("duration") or 0))
+        cands = (_http_json("http://krcs.kugou.com/search?" + urllib.parse.urlencode(
+            {"ver": 1, "man": "yes", "client": "mobi", "keyword": "", "duration": dur * 1000, "hash": key})) or {}
+        ).get("candidates") or []
+        if not cands:
+            return ""
+        c = cands[0]
+        lyr = _http_json("http://lyrics.kugou.com/download?" + urllib.parse.urlencode(
+            {"ver": 1, "client": "pc", "id": c["id"], "accesskey": c["accesskey"], "fmt": "lrc", "charset": "utf8"})) or {}
+        raw = base64.b64decode(lyr.get("content") or "").decode("utf-8", "replace")
+        return clean_lrc(raw, cand.get("track") or "", cand.get("artist") or "")
+    return ""
+
+
+def twp_fix_pairs(raw: str) -> list[tuple[str, str]]:
+    """原文 → (舊轉法的片段, 現在轉法的片段)。片段前後各帶 2 個字，避免改到別處同樣的詞。"""
+    from opencc import OpenCC
+    old_cc = OpenCC("s2twp")
+    pairs: dict = {}
+    for line in raw.splitlines():
+        text = re.sub(r"\[[^\]]*\]", "", line).strip()
+        if not text or is_japanese(text) or not re.search(r"[\u4e00-\u9fff]", text):
+            continue
+        a, b = old_cc.convert(text), to_taiwan(text)
+        if a == b:
+            continue
+        if len(a) != len(b):          # 長度不同（很少見）：整句對整句
+            pairs[a] = b
+            continue
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        spans, st = [], diff[0]
+        for x, y in zip(diff, diff[1:] + [None]):
+            if y is None or y > x + 2:   # 隔太遠的分成不同片段
+                spans.append((st, x + 1))
+                if y is not None:
+                    st = y
+        for i1, i2 in spans:
+            pa, pb = a[max(0, i1 - 2):i2 + 2], b[max(0, i1 - 2):i2 + 2]
+            pairs[pa] = pb
+    return sorted(pairs.items(), key=lambda kv: -len(kv[0]))
+
+
+def apply_pairs(text: str, pairs) -> str:
+    for a, b in pairs:
+        text = text.replace(a, b)
+    return text
+
+
+def _applied_candidate(d: Path) -> dict | None:
+    """找出這首歌當初套用的是哪一份線上歌詞候選（跟歌詞檔裡的句子比對）。"""
+    cf = d / "lyrics_candidates.json"
+    lf = d / "lyrics_online.lrc"
+    if not lf.exists():
+        lf = d / "lyrics.lrc"
+    if not cf.exists() or not lf.exists():
+        return None
+    cands = json.loads(cf.read_text("utf-8"))
+    mine = [l["text"].strip() for l in parse_lrc(lf.read_text("utf-8")) if l["text"].strip()]
+    if not mine or not isinstance(cands, list):
+        return None
+    best, score = None, 0.0
+    for c in cands:
+        theirs = {re.sub(r"\[[^\]]*\]", "", x).strip() for x in (c.get("synced") or c.get("plain") or "").splitlines()}
+        sc = sum(1 for m in mine if m in theirs) / len(mine)
+        if sc > score:
+            best, score = c, sc
+    return best if score >= 0.5 else None
+
+
+def twp_fix_song(d: Path) -> int:
+    """修正一首歌的舊轉法用詞，回傳改了幾處（0 = 不用改／抓不到原文）。"""
+    files = legacy_lyric_files(d)
+    texts = {f: f.read_text("utf-8") for f in files}
+    if not any(has_tw_terms(t) for t in texts.values()):
+        return 0
+    cand = _applied_candidate(d)
+    if not cand:
+        return 0
+    raw = fetch_lyric_by_id(cand)
+    if not raw:
+        return 0
+    pairs = twp_fix_pairs(raw)
+    if not pairs:
+        return 0
+    n = 0
+    for f, t in texts.items():
+        t2 = apply_pairs(t, pairs)
+        if repair_lyric_file(f, t, t2, "twp-fix"):
+            n += sum(t.count(a) for a, _ in pairs)
+    cf = d / "lyrics_candidates.json"
+    try:
+        before = cf.read_text("utf-8")
+        cands = json.loads(before)
+        for c in cands:
+            for k in ("synced", "plain", "preview"):
+                if isinstance(c.get(k), str):
+                    c[k] = apply_pairs(c[k], pairs)
+        repair_lyric_file(cf, before, json.dumps(cands, ensure_ascii=False), "twp-fix")
+    except Exception:
+        pass
+    return n
 
 
 def recognized_text(d: Path) -> str:

@@ -29,7 +29,7 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.3.6"
+VERSION = "2.3.7"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -437,7 +437,7 @@ _QUEUE_READY = threading.Event()
 
 
 def _restorable(label: str) -> bool:
-    if label in ("all", "fine", "max", "upgrade"):
+    if label in ("all", "fine", "max", "upgrade", "resume"):
         return True
     parts = label.split(",") if label else []
     return bool(parts) and all(x in ("import", "separate", "pitch", "lyrics") for x in parts)
@@ -492,6 +492,9 @@ def _resubmit(sid: str, label: str) -> None:
             proc(report)
             prerender_key(sid)
         jobs.submit("process", sid, run, label="upgrade")
+        return
+    if label == "resume":
+        submit_unfinished(sid, ["separate", "pitch"], label="resume")
         return
     if label == "all":
         steps = ["import", "separate", "pitch", "lyrics"]
@@ -1061,7 +1064,7 @@ def job_cancel(jid):
     return jsonify(ok=True)
 
 
-def submit_unfinished(sid: str, steps: list[str]) -> str:
+def submit_unfinished(sid: str, steps: list[str], label: str = "") -> str:
     """2.3.5：補做沒處理完的歌（分離、旋律），做完如果還沒有歌詞，就上網找歌詞並套用最相符的版本。
     以前重開練唱台時佇列不會保存，匯入到一半的歌會一直停在「旋律未完成」「無歌詞」。"""
     proc = P.process_song(sid, steps)
@@ -1076,7 +1079,7 @@ def submit_unfinished(sid: str, steps: list[str]) -> str:
             except Exception as e:
                 P.log_error("search_lyrics_later", e)
         prerender_key(sid)
-    return jobs.submit("process", sid, run, label=",".join(steps))
+    return jobs.submit("process", sid, run, label=label or ",".join(steps))
 
 
 @app.post("/api/songs/<sid>/prioritize")
@@ -1089,8 +1092,11 @@ def prioritize(sid):
     if any(j["status"] == "running" for j in mine):
         raise P.UserError("這首正在處理中")
     for j in mine:
-        if j["status"] == "queued" and jobs.to_front(j["id"]):
-            return jsonify(job=j["id"], what="moved")
+        if j["status"] == "queued":
+            if j.get("label") == "resume":
+                jobs.update(j["id"], label="separate,pitch")  # Explicit priority is foreground work (CPU while live).
+            if jobs.to_front(j["id"]):
+                return jsonify(job=j["id"], what="moved")
     st = meta.get("steps") or {}
     if not st.get("import"):
         url = meta.get("source_url")
@@ -2215,6 +2221,108 @@ def watch_parent() -> None:
     threading.Thread(target=wait, daemon=True).start()
 
 
+def fix_hui_library() -> None:
+    """2.3.6：舊版把歌詞轉繁體時，會把「回」誤改成「迴」（例如「擠回路邊」→「擠迴路邊」）。
+    已經存下來的歌詞和線上歌詞候選改回「回」（「輪迴」「巡迴」這類慣用「迴」的詞不動），做一次就留記號。"""
+    flag = P.ROOT / ".hui_fixed"
+    if flag.exists():
+        return
+    n = 0
+    failed = False
+    try:
+        dirs = [d for d in P.LIB.iterdir() if d.is_dir()]
+    except OSError:
+        return
+    for d in dirs:
+        try:
+            changed = False
+            while P.STORAGE.get("moving"):
+                time.sleep(1)
+            for f in P.legacy_lyric_files(d, include_auto=True):
+                t = f.read_text("utf-8")
+                if "迴" in t and not P.is_japanese(t):
+                    t2 = P.fix_hui_text(t)
+                    if P.repair_lyric_file(f, t, t2, "hui-fix"):
+                        changed = True
+            cf = d / "lyrics_candidates.json"
+            if cf.exists():
+                raw = cf.read_text("utf-8")
+                c = json.loads(raw)
+                hit = False
+                for x in c if isinstance(c, list) else []:
+                    for k in ("synced", "plain", "preview"):
+                        v = x.get(k)
+                        if isinstance(v, str) and "迴" in v and not P.is_japanese(v):
+                            v2 = P.fix_hui_text(v)
+                            if v2 != v:
+                                x[k] = v2
+                                hit = True
+                if hit:
+                    P.repair_lyric_file(cf, raw, json.dumps(c, ensure_ascii=False), "hui-fix")
+            n += changed
+        except Exception as e:
+            failed = True
+            P.log_error("fix_hui_library", e)
+    if n:
+        print(f"[lyrics] {n} 首歌的歌詞把誤轉的「迴」改回「回」", flush=True)
+    try:
+        if not failed:
+            flag.write_text("1", "utf-8")
+    except OSError:
+        pass
+
+
+def twp_fix_library() -> None:
+    """2.3.6：11/13 以前抓的線上歌詞，轉繁體時被換成台灣電腦用語（窗口→視窗、打開→開啟、循環→迴圈…）。
+    在背景一首一首重新抓當初那份歌詞的原文，只把被改壞的詞改回來。直播中暫停；做完留記號，之後不再跑。
+    中途關掉程式，下次從沒做完的繼續。"""
+    flag = P.ROOT / ".twp_fixed.json"
+    try:
+        st = json.loads(flag.read_text("utf-8")) if flag.exists() else {}
+    except Exception:
+        st = {}
+    if st.get("done"):
+        return
+    seen = set(st.get("seen") or [])
+    _QUEUE_READY.wait()
+    time.sleep(60)
+    fixed = int(st.get("fixed") or 0)
+    try:
+        dirs = sorted(d for d in P.LIB.iterdir() if d.is_dir())
+    except OSError:
+        return
+    for i, d in enumerate(dirs):
+        if d.name in seen:
+            continue
+        while P.live_status()["hold"] or P.STORAGE.get("moving"):
+            time.sleep(60)
+        try:
+            if (d / "lyrics_candidates.json").exists() and P.twp_fix_song(d):
+                fixed += 1
+                print(f"[lyrics] 修正舊版轉繁體改壞的用詞：{d.name}", flush=True)
+            seen.add(d.name)
+        except OSError as e:
+            P.log_error(f"twp_fix {d.name}", e)   # 網路問題：下次開程式再試這首
+            if getattr(e, "code", None) in (400, 404, 410):
+                seen.add(d.name)    # 網站上已經沒有這份歌詞
+        except Exception as e:
+            P.log_error(f"twp_fix {d.name}", e)
+            seen.add(d.name)        # 資料有問題的就跳過，不要每次重試
+        if i % 20 == 0:
+            try:
+                P.atomic_write_text(flag, json.dumps({"seen": sorted(seen), "fixed": fixed}))
+            except OSError:
+                pass
+        time.sleep(0.3)
+    try:
+        P.atomic_write_text(flag, json.dumps({"done": all(d.name in seen for d in dirs),
+                                            "seen": sorted(seen), "fixed": fixed}))
+    except OSError:
+        pass
+    if fixed:
+        print(f"[lyrics] 共 {fixed} 首歌修正了舊版轉繁體改壞的用詞", flush=True)
+
+
 def remove_duet_leftovers() -> None:
     """1.7.0 測試版的「男女對唱」已經拿掉：清掉它留下的模型（約 530 MB）、每首歌的男聲／女聲軌與聲部標記。
     只需要做一次，做完留一個記號，之後啟動不用再掃整個歌曲庫。"""
@@ -2283,6 +2391,11 @@ def _lead_fix_scan() -> None:
             if busy:
                 continue
             d = P.song_dir(sid)
+            if (s.get("lead_fix") or 0) < 3 and (s.get("lead_fix_sec") or 0) > 0:
+                # 2.3.6：以前搬過的歌，先檢查有沒有把沒歌詞的間奏、尾奏誤搬到主唱（背景、直播中暫停）
+                jobs.submit("process", sid, P.lead_fix_job(sid, after=prerender_key), label="leadfix")
+                time.sleep(0.5)
+                continue
             try:
                 lead = P.read_audio(P.stem_path(d, "lead"), sr=P.PITCH_SR, mono=True)
                 back = P.read_audio(P.stem_path(d, "back"), sr=P.PITCH_SR, mono=True)
@@ -2299,6 +2412,51 @@ def _lead_fix_scan() -> None:
             time.sleep(0.5)
     except Exception as e:
         P.log_error("lead_fix_sweep", e)
+
+
+def unfinished_sweep() -> None:
+    """2.3.6：音檔已經下載好、卻沒分離完／沒分析完旋律，而且也不在佇列裡的歌（舊版關掉時佇列沒保存、
+    處理到一半被中斷留下來的），開程式後自動補排到佇列最後；之後每 5 分鐘再看一次。
+    以前要按「用高品質人聲模型重做全部歌曲」才會補做。排成背景工作：直播中暫停，不搶直播的 CPU／顯示卡。被取消下載的不排；
+    這次開程式已經補排過一次的（例如失敗了）不會一直重排，重開程式才會再試一次。"""
+    _QUEUE_READY.wait()
+    time.sleep(20)
+    tried: set[str] = set()
+    while True:
+        try:
+            _unfinished_scan(tried)
+        except Exception as e:
+            P.log_error("unfinished_sweep", e)
+        time.sleep(300)
+
+
+def _unfinished_scan(tried: set) -> int:
+    if P.STORAGE.get("moving"):
+        return 0
+    with jobs.lock:   # 排隊中、處理中，或這次開程式被按過停止的：不自動排
+        tried.update(j.get("song") for j in jobs.state.values() if j.get("status") == "cancelled" or j.get("cancel"))
+        busy = {j.get("song") for j in jobs.state.values()
+                if j.get("status") in ("queued", "running", "cancelled") or j.get("cancel")}
+    todo = []
+    for s in P.list_songs():
+        sid = s["id"]
+        st = s.get("steps") or {}
+        if sid in tried or sid in busy or not st.get("import"):
+            continue
+        if st.get("separate") and st.get("pitch"):
+            continue
+        if s.get("dl_state") or s.get("dl_cancelled"):
+            continue   # 下載排隊中、失敗、被取消的：照原本的下載流程
+        todo.append(s)
+    todo.sort(key=lambda m: m.get("created") or 0)
+    for s in todo:
+        tried.add(s["id"])
+        submit_unfinished(s["id"], ["separate", "pitch"], label="resume")   # 背景工作：直播中暫停
+    if todo:
+        print(f"[job] {len(todo)} 首音檔已下載但還沒處理完的歌，已自動排進佇列："
+              + "、".join((m.get("title") or m["id"]) for m in todo[:10])
+              + ("…" if len(todo) > 10 else ""), flush=True)
+    return len(todo)
 
 
 def live_light_upgrade() -> None:
@@ -2472,7 +2630,10 @@ def main():
     threading.Thread(target=lead_fix_sweep, daemon=True, name="lead-fix").start()
     restore_queue()   # 先排回上次的佇列，再開始存新的
     threading.Thread(target=queue_saver, daemon=True, name="queue-saver").start()
+    threading.Thread(target=unfinished_sweep, daemon=True, name="unfinished").start()
     threading.Thread(target=remove_duet_leftovers, daemon=True, name="cleanup").start()
+    threading.Thread(target=fix_hui_library, daemon=True, name="fix-hui").start()
+    threading.Thread(target=twp_fix_library, daemon=True, name="fix-twp").start()
     threading.Thread(target=P.clear_false_recheck, daemon=True, name="recheck").start()
     threading.Thread(target=check_update, daemon=True, name="update").start()
     url = f"http://{HOST}:{PORT}"

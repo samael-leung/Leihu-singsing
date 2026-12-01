@@ -5,6 +5,9 @@ ui_prefs.json
 ui_prefs.json.*.tmp
 /queue.json
 /queue.json.*.tmp
+.hui_fixed
+.twp_fixed.json
+.twp_fixed.json.*.tmp
 usage*.json.*.tmp
 usage.json
 usage-local.json

@@ -15,7 +15,8 @@ import pipeline as P
 class Upstream232Tests(unittest.TestCase):
     def test_long_missing_lead_is_recovered_but_audible_harmony_is_preserved(self):
         back = np.ones(2400, dtype=np.float32)
-        gain, sec, _ = P._lead_gap_gain(np.zeros_like(back), back, 100)
+        self.assertIsNone(P._lead_gap_gain(np.zeros_like(back), back, 100)[0])
+        gain, sec, _ = P._lead_gap_gain(np.zeros_like(back), back, 100, [(0, 24)])
         self.assertGreater(sec, 20)
         self.assertGreater(float(gain[1200]), .99)
         gain, sec, _ = P._lead_gap_gain(back * .7, back, 100)
@@ -43,7 +44,7 @@ class Upstream232Tests(unittest.TestCase):
             with patch.object(P, 'SR', 100), patch.object(P, 'read_audio', side_effect=[lead, back]), \
                  patch.object(P, 'save_stem', side_effect=lambda d, k, y: saved.update({k: y})), \
                  patch.object(P, '_split_note'), patch.object(P, 'update_meta') as update:
-                self.assertGreater(P.fix_lead_gaps(d), 20)
+                self.assertGreater(P.fix_lead_gaps(d), 1)
             np.testing.assert_allclose(saved['lead'] + saved['back'], lead + back)
             meta = dict(id='song', steps={'separate': True}, separation='uvr', **update.call_args.kwargs)
             with patch.object(P, 'song_dir', return_value=d):
