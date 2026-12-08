@@ -29,7 +29,7 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.3.7"
+VERSION = "2.4.2"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -744,6 +744,9 @@ def song(sid):
     meta = P.read_meta(d)
     if time.time() - (meta.get("last_opened") or 0) > 3600:   # 記下最近開過的時間（大量重新處理時常唱的先做）
         meta = P.update_meta(d, last_opened=time.time())
+    if any(P.is_info_note(x) for x in meta.get("notes", [])):   # 2.4.1：打開練唱後，「已自動…」的說明就收掉
+        P.dismiss_notes(d, info_only=True)
+        meta = P.read_meta(d)
     if "acapella" not in meta and P.stem_path(d, "inst").exists() and P.stem_path(d, "lead").exists():
         meta = P.update_meta(d, acapella=P.is_acapella(d))   # 舊歌曲補上清唱判斷
     if meta.get("lufs") is None and meta.get("steps", {}).get("import"):
@@ -755,6 +758,26 @@ def song(sid):
     meta["norm_range"] = [P.NORM_MIN_DB, P.NORM_MAX_DB]
     meta["takes"] = P.list_takes(d)
     return jsonify(meta)
+
+
+@app.post("/api/songs/<sid>/notes/dismiss")
+def dismiss_note(sid):
+    """2.4.1：歌曲下方的說明按 ✕ 收掉。"""
+    body = request.get_json(force=True) or {}
+    n = P.dismiss_notes(P.song_dir(sid), texts=body.get("texts"))
+    return jsonify(ok=True, removed=n)
+
+
+@app.post("/api/notes/dismiss-all")
+def dismiss_all_notes():
+    """2.4.1：歌曲庫「⋯ › 清除所有歌曲的說明」：全部歌曲的說明一次收掉。"""
+    n = 0
+    for s in P.list_songs():
+        try:
+            n += P.dismiss_notes(P.song_dir(s["id"]))
+        except Exception as e:
+            P.log_error("dismiss_all_notes", e)
+    return jsonify(ok=True, removed=n)
 
 
 @app.patch("/api/songs/<sid>")
@@ -804,7 +827,8 @@ def reprocess(sid):
     steps = [s for s in steps if s in ("import", "separate", "pitch", "lyrics")]
     body = request.get_json(force=True) or {}
     if "vocal_mode" in body:   # 合唱模式：旋律與辨識改用主唱＋合音（多人輪流唱的歌）
-        P.update_meta(P.song_dir(sid), vocal_mode="all" if body["vocal_mode"] == "all" else None)
+        P.update_meta(P.song_dir(sid), vocal_mode="all" if body["vocal_mode"] == "all" else None,
+                      vocal_mode_user=True, vocal_mode_auto=None)   # 使用者自己選的：之後不再自動切換
     if body.get("max_quality"):
         return jsonify(job=queue_max(sid))
     label = ",".join(steps)
@@ -2379,6 +2403,24 @@ def _lead_fix_scan() -> None:
             sl = {i.get("id") for i in _setlist_read()["items"]}
         songs = sorted(P.list_songs(), key=lambda m: (-P.usage_score(m, sl), -(m.get("created") or 0)))
         for s in songs:
+            sid = s["id"]
+            with jobs.lock:
+                busy = any(j.get("song") == sid and j.get("status") in ("queued", "running")
+                           for j in jobs.state.values())
+            if busy:
+                continue
+            # 2.3.7：以前只留「可以開合唱模式」提醒的歌，直接改用合唱模式重新分析旋律（背景、直播中暫停）
+            if (s.get("split_suspect") or 0) >= 3 and s.get("vocal_mode") != "all" and not s.get("vocal_mode_user") \
+                    and s.get("steps", {}).get("pitch") and not P.lead_fix_needed(s):
+                while P.live_status()["hold"] or P.STORAGE.get("moving"):
+                    time.sleep(30)
+                if P.auto_group_old(P.song_dir(s["id"])):
+                    jobs.submit("process", s["id"], P.process_song(s["id"], ["pitch"]), label="leadfix")
+                    time.sleep(0.5)
+                continue
+            if s.get("group_auto_pending") and s.get("steps", {}).get("pitch"):
+                jobs.submit("process", sid, P.process_song(sid, ["pitch"]), label="leadfix")
+                continue
             if not P.lead_fix_needed(s):
                 continue
             while P.live_status()["hold"] or P.STORAGE.get("moving"):
@@ -2404,8 +2446,10 @@ def _lead_fix_scan() -> None:
                 P.log_error("lead_fix_sweep", e)
                 continue
             if g is None:
-                P._split_note(d, stats)
+                switched = P._split_note(d, stats)
                 P.update_meta(d, lead_fix=P.LEAD_FIX_V, lead_fix_sec=0, lead_fix_lrc=P._lrc_stamp(d))
+                if switched and s.get("steps", {}).get("pitch"):
+                    jobs.submit("process", sid, P.process_song(sid, ["pitch"]), label="leadfix")
             else:
                 print(f"[separate] {s.get('title') or sid}：主唱約 {sec:.0f} 秒被分到合音，排入背景修正", flush=True)
                 jobs.submit("process", sid, P.lead_fix_job(sid, after=prerender_key), label="leadfix")

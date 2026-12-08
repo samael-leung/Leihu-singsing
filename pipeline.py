@@ -120,6 +120,7 @@ def load_config() -> dict:
             cfg.update(json.loads(CONFIG_PATH.read_text("utf-8")))
         except Exception:
             pass
+    # Keep explicit standard/high choices; auto selects quality from available hardware.
     return cfg
 
 
@@ -1790,6 +1791,9 @@ def hqv_status() -> dict:
     return dict(HQV_DL)
 
 
+NO_GPU_NOTE = "（沒有偵測到顯示卡，這首用標準模式）"
+
+
 def vocal_model(cfg: dict) -> str:
     """要用的人聲／伴奏分離模型。高品質模型還沒下載好時，這首先用標準模型，模型在背景下載。"""
     q = cfg.get("vocal_quality", "auto")
@@ -1947,17 +1951,43 @@ def _lead_gap_gain(lead_m: np.ndarray, back_m: np.ndarray, sr: int,
     return g, sec, stats
 
 
-def _split_note(d: Path, stats: dict) -> None:
-    """很多句「主唱比合音小很多」：沒辦法自動整句搬，提醒使用者可以怎麼處理。"""
+def _split_text(weak: int, auto: bool) -> str:
+    if auto:
+        return (f"{SPLIT_NOTE}：有 {weak} 句主唱聲音很小、合音很大（疊錄、對唱或多人合唱的歌常見），"
+                "已自動改用合唱模式（旋律用主唱＋合音一起分析）。如果這首其實是一個人唱，可以用「重新分離… → 改回一般歌」")
+    return (f"{SPLIT_NOTE}：有 {weak} 句主唱聲音很小、合音很大（疊錄、對唱或多人合唱的歌常見）。"
+            "可以試「重新分離… → 高品質分離」；多人輪流唱的歌可以選「合唱歌分離」")
+
+
+def _split_note(d: Path, stats: dict) -> bool:
+    """很多句「主唱比合音小很多」：2.3.7 起直接改用合唱模式（主唱＋合音一起分析旋律），不用使用者自己去按。
+    使用者自己選過一般歌／合唱歌的不動。回傳這次有沒有自動切到合唱模式（有的話要重新分析旋律）。"""
+    switched = False
     with _META_LOCK:
         meta = read_meta(d)
         notes = [x for x in meta.get("notes", []) if SPLIT_NOTE not in x]
         if stats["lines"] >= 6 and stats["weak"] >= max(3, 0.25 * stats["lines"]):
-            notes.append(f"{SPLIT_NOTE}：有 {stats['weak']} 句主唱聲音很小、合音很大（疊錄、對唱或多人合唱的歌常見）。"
-                         "可以試「用最高品質人聲分離重新辨識」；多人輪流唱的歌可以開「合唱模式」")
+            if not meta.get("vocal_mode_user") and meta.get("vocal_mode") != "all":
+                meta["vocal_mode"] = "all"
+                meta["vocal_mode_auto"] = True
+                meta["group_auto_pending"] = True   # 下一次分析旋律時用合唱模式（step_pitch 清掉）
+                switched = True
+            notes.append(_split_text(stats["weak"], bool(meta.get("vocal_mode_auto"))))
         meta["notes"] = notes
         meta["split_suspect"] = stats["weak"]
         write_meta(d, meta)
+    if switched:
+        print(f"[separate] {d.name}：{stats['weak']} 句主唱很小、合音很大，自動改用合唱模式", flush=True)
+    return switched
+
+
+def auto_group_old(d: Path) -> bool:
+    """2.3.7 以前就留下「主唱和合音可能沒分好」提醒的歌：照新規則直接改用合唱模式。回傳有沒有改。"""
+    meta = read_meta(d)
+    weak = int(meta.get("split_suspect") or 0)
+    if not any(SPLIT_NOTE in x for x in meta.get("notes", [])) or weak < 3:
+        return False
+    return _split_note(d, {"lines": max(6, weak), "weak": weak})
 
 
 def fix_lead_gaps(d: Path) -> float:
@@ -2030,7 +2060,7 @@ def lead_fix_job(song_id: str, after=None):
         report("檢查主唱有沒有被分到合音", 0.05)
         meta = read_meta(d)
         undone = undo_misplaced_lead(d) if (meta.get("lead_fix") or 0) < 3 and (meta.get("lead_fix_sec") or 0) > 0 else 0.0
-        if fix_lead_gaps(d) > 0 or undone > 0:
+        if fix_lead_gaps(d) > 0 or undone > 0 or read_meta(d).get("group_auto_pending"):
             step_pitch(d, load_config(), report)
             if after:
                 after(song_id)
@@ -2204,8 +2234,15 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     vmodel = vocal_model(cfg)
     vhq = vmodel == HQ_VOCAL
     ensure_model(vmodel, _dl_report(report, "人聲分離模型", 0.07))
-    vlabel = "分離人聲與伴奏" + ("（直播中：CPU 輕量處理，下播後自動補做高品質）" if cpu else "") + ("（高品質）" if vhq else "（高品質模型下載中，這首先用標準模型）" if HQV_DL["state"] == "downloading" else "")
+    vlabel = "分離人聲與伴奏" + ("（直播中：CPU 輕量處理，下播後自動補做高品質）" if cpu else "") + ("（高品質）" if vhq else NO_GPU_NOTE if not cpu and not cuda_ok() else "（高品質模型下載中，這首先用標準模型）" if HQV_DL["state"] == "downloading" else "")
     report(vlabel, 0.08)
+    if not vhq and not cpu and cfg.get("vocal_quality", "auto") == "auto" and not cuda_ok():   # 2.3.7：沒有顯示卡自動用標準，歌曲下方也寫出原因
+        with _META_LOCK:
+            meta = read_meta(d)
+            msg = "沒有偵測到顯示卡，這首用標準模式分離（高品質模式需要 NVIDIA 顯示卡）"
+            if msg not in meta.get("notes", []):
+                meta["notes"] = meta.get("notes", []) + [msg]
+                write_meta(d, meta)
     try:
         try:
             outs = _separate(vmodel, stem_path(d, "mix"), tmp, overlap, autocast, vlabel, report, 0.08, 0.26, cpu)
@@ -2244,7 +2281,7 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     kara = karaoke_model(cfg)
     hq = kara == HQ_KARAOKE
     waiting = not hq and HQ_DL["state"] == "downloading"
-    label = "把人聲分成主唱與合音" + ("（高品質）" if hq else "（高品質模型下載中，這首先用標準模型）" if waiting else "")
+    label = "把人聲分成主唱與合音" + ("（高品質）" if hq else NO_GPU_NOTE if not cpu and not cuda_ok() else "（高品質模型下載中，這首先用標準模型）" if waiting else "")
     if not hq:
         ensure_model(kara, _dl_report(report, "主唱分離模型", 0.35))
     report(label, 0.35)
@@ -2715,6 +2752,7 @@ def step_pitch(d: Path, cfg: dict, report) -> None:
         meta = read_meta(d)
         meta["steps"]["pitch"] = True
         meta["pitch_algo"] = PITCH_ALGO
+        meta.pop("group_auto_pending", None)
         write_meta(d, meta)
 
 
@@ -4108,7 +4146,7 @@ def process_song(song_id: str, steps: list[str], cfg_override: dict | None = Non
                 with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
                     meta = read_meta(d)
                     meta["notes"] = [x for x in meta.get("notes", []) if "歌詞" not in x] + [
-                        "已停止辨識歌詞。可以在練唱畫面貼上或搜尋歌詞，或用「重新處理 → 只重新辨識歌詞」再試一次。"]
+                        "已停止辨識歌詞。可以在練唱畫面貼上或搜尋歌詞，或用練唱畫面歌詞面板的「重新辨識歌詞」再試一次。"]
                     write_meta(d, meta)
                 raise
             except Exception as e:
@@ -4184,7 +4222,7 @@ def search_lyrics_later(d: Path, cfg: dict, apply_first: bool = False) -> None:
         except Exception as e:
             traceback.print_exc()   # 沒有網路或網站不通時，維持辨識結果
             if apply_first and d.exists():
-                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或用「重新處理 → 只重新辨識歌詞」自動辨識。")
+                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或用練唱畫面歌詞面板的「重新辨識歌詞」自動辨識。")
     _LYRICS_POOL.submit(run)
 
 
@@ -4289,7 +4327,7 @@ def similarity(recognized: str, candidate: str) -> float | None:
     return round(sum(x.size for x in m.get_matching_blocks()) / len(a), 3)
 
 
-USER_AGENT = "LeihuLiantai/2.3.7 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
+USER_AGENT = "LeihuLiantai/2.4.2 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
 
 
 def _http_json(url: str, headers: dict | None = None, timeout: int = 8):
@@ -4742,6 +4780,29 @@ def guess_language(text: str) -> str:
     return "en" if re.search(r"[A-Za-z]", text) else ""
 
 
+def is_info_note(text: str) -> bool:
+    """只是告訴使用者「已經自動幫你做了什麼」的說明（不是錯誤、也不用使用者處理）。
+    2.4.1：這種說明在打開這首歌練唱後就自動收掉，不會一直掛在歌曲庫。"""
+    return text.startswith("已自動") or text.startswith("已用") or "已自動改用合唱模式" in text
+
+
+def dismiss_notes(d: Path, texts=None, info_only: bool = False) -> int:
+    """把歌曲下方的說明收掉：texts＝指定的幾則；info_only＝只收「已自動…」這類說明；都沒給＝全部。回傳收掉幾則。"""
+    with _META_LOCK:
+        meta = read_meta(d)
+        notes = meta.get("notes", [])
+        if texts is not None:
+            keep = [x for x in notes if x not in set(texts)]
+        elif info_only:
+            keep = [x for x in notes if not is_info_note(x)]
+        else:
+            keep = []
+        if len(keep) != len(notes):
+            meta["notes"] = keep
+            write_meta(d, meta)
+        return len(notes) - len(keep)
+
+
 def _lyrics_note(d: Path, note: str | None) -> None:
     with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
         meta = read_meta(d)
@@ -4771,7 +4832,7 @@ def find_and_store_candidates(d: Path, cfg: dict, check=None, apply_first: bool 
         return
     if not likely:
         _lyrics_note(d, "沒有找到相符的線上歌詞。" + ("可以在練唱畫面的「搜尋線上歌詞」看看其他候選、" if cands else "可以在練唱畫面")
-                     + "貼上歌詞，或用「重新處理 → 只重新辨識歌詞」自動辨識。")
+                     + "貼上歌詞，或用練唱畫面歌詞面板的「重新辨識歌詞」自動辨識。")
         return
     c = likely[0]
     _, how = apply_candidate(d, c)
