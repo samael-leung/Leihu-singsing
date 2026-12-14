@@ -29,7 +29,7 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.4.2"
+VERSION = "2.4.3"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -1384,6 +1384,20 @@ def delete_take(sid, tid):
 
 # ---------------------------------------------------------------- AI（本機／API）
 
+MATCH_TOOL = {
+    "name": "match_lines",
+    "description": "回傳每一行正確歌詞對到的辨識句子編號，順序和行數都必須與正確歌詞相同。",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "matches": {"type": "array", "items": {"type": "integer", "minimum": 0},
+                        "description": "第 i 個數字＝正確歌詞第 i 行開始唱的那一句辨識結果的編號；沒有聽到這句就填 0"},
+        },
+        "required": ["matches"],
+    },
+}
+
+
 ALIGN_TOOL = {
     "name": "set_line_times",
     "description": "回傳每一行歌詞的開始秒數，順序和行數都必須與使用者提供的歌詞相同。",
@@ -1423,13 +1437,16 @@ def force_align(sid):
 def ai_align(sid):
     """把使用者貼的正確歌詞，對到辨識出的時間與旋律段落上。"""
     d = P.song_dir(sid)
-    ref = ((request.get_json(force=True) or {}).get("text") or "").strip()
-    ref_lines = [l.strip() for l in ref.splitlines() if l.strip()]
+    body = request.get_json(force=True) or {}
+    ref_lines = _ref_lines(body)
+    revision = P.alignment_revision(d)
     if not ref_lines:
         raise P.UserError("先貼上正確的歌詞")
     meta = P.read_meta(d)
     auto = d / "lyrics_auto.lrc"
     heard = P.parse_lrc(auto.read_text("utf-8")) if auto.exists() else []
+    if body.get("method", "words") != "legacy" and any(l["t"] is not None for l in heard):
+        return match_align(sid)
     phrases = []
     if (d / "pitch.json").exists():
         _, notes = P.load_pitch(d)
@@ -1469,10 +1486,71 @@ def ai_align(sid):
     if any(b <= a for a, b in zip(clean, clean[1:])):
         raise P.UserError("AI 回傳的歌詞時間沒有遞增，請再試一次。")
     lrc = P.to_lrc([{"t": t, "text": txt} for t, txt in zip(clean, ref_lines)])
-    P.atomic_write_text(d / "lyrics.lrc", lrc)
-    steps = dict(P.read_meta(d).get("steps") or {}, lyrics=True)
-    P.update_meta(d, steps=steps, lyrics_source=usage.get("provider", C.provider()))   # Claude 回應要等一陣子，不能整段鎖住
+    P.commit_alignment(d, lrc, usage.get("provider", C.provider()), revision)   # Claude 回應要等一陣子，不能整段鎖住
     return jsonify(lrc=lrc, usage=usage)
+
+
+def _ref_lines(body) -> list[str]:
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str) or len(body["text"]) > 12000:
+        raise P.UserError("請貼上完整正確歌詞（最多 12,000 字元）。")
+    ref = body["text"].strip()
+    lines = [l.strip() for l in ref.splitlines() if l.strip()]
+    if not lines:
+        raise P.UserError("先貼上正確的歌詞")
+    return lines
+
+
+def match_align(sid):
+    """把使用者貼的正確歌詞對到歌聲上。
+    2.4.2：Claude 只判斷「每一行對到哪一句辨識結果」（它擅長的：同音錯字、斷句不同、漢字與假名），
+    精確的秒數交給程式：逐字對到辨識出的字的時間，每句開頭再對準主唱開口的位置。"""
+    d = P.song_dir(sid)
+    ref_lines = _ref_lines(request.get_json(force=True))
+    revision = P.alignment_revision(d)
+    meta = P.read_meta(d)
+    auto = d / "lyrics_auto.lrc"
+    heard = [l for l in P.parse_lrc(auto.read_text("utf-8")) if l["t"] is not None] if auto.exists() else []
+    if not heard:
+        raise P.UserError("這首還沒有辨識結果可以比對：先在歌詞面板按「重新辨識歌詞」，或改用「本機對齊」")
+    n = len(ref_lines)
+    tool = json.loads(json.dumps(MATCH_TOOL))
+    tool["input_schema"]["properties"]["matches"]["minItems"] = n
+    tool["input_schema"]["properties"]["matches"]["maxItems"] = n
+    tool["input_schema"]["properties"]["matches"]["items"]["maximum"] = len(heard)
+    prompt = (
+        "你在幫歌曲練唱工具對齊歌詞。\n"
+        "資料一是語音辨識從歌聲聽到的句子（編號、開始秒數、文字）：可能有同音錯字、簡繁或漢字假名不同、"
+        "斷句和正確歌詞不一樣（一句被拆成兩句、兩句被併成一句）、漏聽。\n"
+        "資料二是正確歌詞，每行一句，順序就是演唱順序。\n\n"
+        "請為資料二的每一行，找出它「開始唱」的地方落在資料一的哪一句，回傳那一句的編號；"
+        "兩行被併在同一句辨識結果裡時，兩行都填那一句的編號；完全沒聽到的行填 0。"
+        "編號要照演唱順序不減少；重複的段落（副歌）要對到各自出現的位置，不要都對到第一次。"
+        f"用 match_lines 工具回傳，matches 必須剛好 {n} 個整數。\n\n"
+        "資料一：\n" + "\n".join(f"{i + 1}\t{l['t']:.1f}\t{l['text']}" for i, l in enumerate(heard))
+        + f"\n\n資料二（共 {n} 行）：\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(ref_lines))
+    )
+    data, usage = C.ask_tool(prompt, tool, min(16000, 2000 + 12 * n), "align", meta.get("title", ""))
+    matches = data.get("matches") or []
+    if len(matches) != n:
+        raise P.UserError(f"AI 回傳了 {len(matches)} 個結果，但歌詞有 {n} 行。再試一次。")
+    hints = [heard[m - 1]["t"] if isinstance(m, int) and 0 < m <= len(heard) else None for m in matches]
+    out, ratio = P.align_lines_to_words(ref_lines, d, hints=hints)
+    if not out:
+        raise P.UserError("對齊失敗：辨識結果裡找不到可以對齊的字")
+    lrc = P.lines_to_lrc(out)
+    P.commit_alignment(d, lrc, usage.get("provider", C.provider()), revision, ratio)   # Claude 回應要等一陣子，不能整段鎖住
+    return jsonify(lrc=lrc, usage=usage, ratio=ratio)
+
+
+@app.post("/api/songs/<sid>/align/local")
+def local_align(sid):
+    """2.4.2：本機對齊（不用 Claude、不花錢）。舊歌第一次要重新聽一次取得逐字時間，所以排進處理佇列。"""
+    lines = _ref_lines(request.get_json(force=True))
+    d = P.song_dir(sid)
+    if not P.stem_path(d, "lead").is_file():
+        raise P.UserError("請先完成歌曲分軌。")
+    jid = jobs.submit("process", sid, P.local_align_job(sid, lines, P.alignment_revision(d)), label="align")
+    return jsonify(job=jid)
 
 
 @app.post("/api/songs/<sid>/ai/coach")

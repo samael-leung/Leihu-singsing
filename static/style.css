@@ -259,7 +259,7 @@ textarea { width: 100%; min-height: 160px; resize: vertical; font-family: var(--
 
 /* 歌詞調整 */
 .edit-hint { position: absolute; left: 50px; bottom: 8px; padding: 4px 10px; border-radius: 6px; font-size: 12px;
-  background: var(--panel); border: 1px solid var(--melody); color: var(--ink); pointer-events: none; }
+  background: var(--panel); border: 1px solid var(--melody); color: var(--ink); cursor: pointer; }
 .char-edit { position: absolute; width: 5em; font-family: var(--lyric); font-size: 16px; padding: 2px 4px; z-index: 3; }
 #roll.editing { cursor: ew-resize; }
 .timing { display: grid; gap: 2px; max-height: 320px; overflow: auto; }
@@ -550,3 +550,23 @@ body.live .lyr-count { font-size: calc(48px * var(--ls)); }
 .qual-box { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--shade); }
 
 .chip[hidden] { display: none; }   /* 2.4.1：沒設定 Claude 時真的藏起來 */
+
+/* 2.4.2：歌詞文字框上方的搜尋列 */
+.lrc-tools { gap: 6px; }
+.lrc-tools input[type=search] { flex: 0 1 220px; min-width: 120px; }
+.lrc-tools button { padding: 2px 8px; }
+#lrc-view { min-height: 260px; }
+
+/* 2.4.2：歌詞逐字微調視窗（一次看三句） */
+.ft { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; flex-direction: column; gap: 10px; padding: 0 0 10px; }
+.ft[hidden] { display: none; }
+.ft-head { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.ft-bar, .ft-sel, .ft-keys { padding: 0 18px; }
+.ft-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.ft-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-left: 8px; }
+.ft-cv { flex: 1; min-height: 280px; margin: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); touch-action: none; width: calc(100% - 36px); }
+.ft-sel { margin: 0 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); flex-wrap: wrap; }
+.ft-sel-c { font-size: 26px; min-width: 34px; text-align: center; }
+.ft-sel-info { display: grid; min-width: 110px; }
+.ft-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; }
+.ft-keys b { color: var(--ink); }

@@ -93,6 +93,20 @@ def _request(url, body=None, key=None, timeout=300, extra_headers=None):
 
 
 def _validate(data, schema):
+    if 'matches' in schema.get('properties', {}):
+        if not isinstance(data, dict) or set(data) != {'matches'}:
+            raise P.UserError('AI 沒有回傳正確的歌詞比對格式。')
+        values = data['matches']
+        rule = schema['properties']['matches']
+        item = rule['items']
+        if not isinstance(values, list) or not rule.get('minItems', 0) <= len(values) <= rule.get('maxItems', float('inf')):
+            raise P.UserError('AI 回傳的比對數量與歌詞行數不符。')
+        if any(isinstance(v, bool) or not isinstance(v, int) or not item.get('minimum', 0) <= v <= item.get('maximum', float('inf')) for v in values):
+            raise P.UserError('AI 回傳的句子編號格式或範圍不正確。')
+        known = [v for v in values if v]
+        if any(b < a for a, b in zip(known, known[1:])):
+            raise P.UserError('AI 回傳的句子編號順序不正確。')
+        return data
     if not isinstance(data, dict) or set(data) != {'times'}:
         raise P.UserError('AI 沒有回傳正確的歌詞時間格式。')
     times = data['times']
@@ -187,6 +201,7 @@ def ready(cfg=None):
 def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None):
     cfg = P.load_config() if cfg is None else cfg
     active = provider(cfg)
+    tool_name = 'match_lines' if schema and 'matches' in schema.get('properties', {}) else 'set_line_times'
     instruction = '請使用台灣繁體中文。若指定 JSON 格式，只回傳符合結構的 JSON。'
     if active == 'ollama':
         base, model = _settings(cfg)
@@ -211,7 +226,7 @@ def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None):
             body = {'model': model, 'max_completion_tokens': max_tokens,
                     'messages': [{'role': 'system', 'content': instruction}, {'role': 'user', 'content': prompt}]}
             if schema:
-                body['response_format'] = {'type': 'json_schema', 'json_schema': {'name': 'set_line_times', 'strict': True, 'schema': schema}}
+                body['response_format'] = {'type': 'json_schema', 'json_schema': {'name': tool_name, 'strict': True, 'schema': schema}}
             result = _request('https://api.openai.com/v1/chat/completions', body, key)
             raw = result.get('usage') or {}
             usage = record(model, int(raw.get('prompt_tokens') or 0), int(raw.get('completion_tokens') or 0), purpose, song, active)
@@ -226,8 +241,8 @@ def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None):
             body = {'model': model, 'max_tokens': max_tokens, 'system': instruction,
                     'messages': [{'role': 'user', 'content': prompt}]}
             if schema:
-                body['tools'] = [{'name': 'set_line_times', 'description': '回傳每行歌詞的開始秒數', 'input_schema': schema}]
-                body['tool_choice'] = {'type': 'tool', 'name': 'set_line_times'}
+                body['tools'] = [{'name': tool_name, 'description': '回傳每行歌詞的比對結果', 'input_schema': schema}]
+                body['tool_choice'] = {'type': 'tool', 'name': tool_name}
                 body['thinking'] = {'type': 'between_tools'}
                 body['messages'][0]['content'] += '\n請直接呼叫工具回傳時間，不要先用文字說明或推理。'
             headers = {'x-api-key': key, 'anthropic-version': '2023-06-01'}
@@ -246,7 +261,7 @@ def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None):
             usage = record(model, tin, int(raw.get('output_tokens') or 0), purpose, song, active)
             content = result.get('content') or []
             if schema:
-                tool = next((b for b in content if b.get('type') == 'tool_use' and b.get('name') == 'set_line_times'), None)
+                tool = next((b for b in content if b.get('type') == 'tool_use' and b.get('name') == tool_name), None)
                 text = json.dumps(tool['input']) if tool and isinstance(tool.get('input'), dict) else None
             else:
                 text = ''.join(b.get('text', '') for b in content if b.get('type') == 'text')

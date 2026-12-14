@@ -33,17 +33,18 @@ test('lyric node cache refreshes for occurrence-specific edits and repeated line
 test('numpad lyric alignment obeys the toggle, modifiers, typing and current view', () => {
   let handler; const aligned = [], state = {numLyr: true}; const view = {hidden: false};
   const doc = {activeElement: {tagName: 'BODY'}, addEventListener: (name, fn) => handler = fn};
-  const start = source.indexOf('document.addEventListener("keydown", e => {');
-  const end = source.indexOf('/* ------------------------------------------------------------ 設定 */', start);
+  const end = source.indexOf('/* ------------------------------------------------------------ 設定 */');
+  const start = source.lastIndexOf('document.addEventListener("keydown", e => {', end);
   vm.runInNewContext(source.slice(start, end), {document: doc, S: state, $: () => view,
-    liveAdjust: which => aligned.push(which)});
+    liveAdjust: which => aligned.push(which),charAdjust:()=>aligned.push('char')});
   let prevented = 0;
   const key = (code, extra = {}) => handler({code, preventDefault: () => prevented++, ...extra});
   for (const code of ['Numpad1', 'Numpad2', 'Numpad3']) key(code);
   assert.deepEqual(aligned, ['prev', 'cur', 'next']); assert.equal(prevented, 3);
+  key('Numpad5'); assert.equal(aligned.at(-1),'char');
   state.numLyr = false; key('Numpad2'); state.numLyr = true;
   for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) key('Numpad2', {[modifier]: true});
   doc.activeElement.tagName = 'INPUT'; key('Numpad2'); doc.activeElement.tagName = 'BODY';
   view.hidden = true; key('Numpad2');
-  assert.equal(aligned.length, 3);
+  assert.equal(aligned.length, 4);
 });
