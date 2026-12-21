@@ -9,10 +9,10 @@ test('readable lyric editor preserves repeated-verse word times and shifts a ret
  assert.equal(c.lrcMerge('[00:01.00]<00:01.00>春<00:01.80>天',old),'[00:01.00]<00:01.00>春<00:01.80>天');
 });
 function fixture(){
- const elements=Object.fromEntries(['lrc','align-state','align-cost','ref-lyrics','align','align-local','align-method'].map(id=>['#'+id,{value:id==='ref-lyrics'?'春天':id==='align-method'?'words':'',disabled:false}]));
+ const elements=Object.fromEntries(['lrc','align-state','align-cost','ref-lyrics','align','align-local','align-method','align-local-method'].map(id=>['#'+id,{value:id==='ref-lyrics'?'春天':id==='align-method'||id==='align-local-method'?'words':'',disabled:false}]));
  const state={song:{id:'first'},showLyr:true,lines:[{text:'春天',chars:[{t:1},{t:1.43}],autoChars:false}]};let commits=[],distributed=0;
  const c=vm.createContext({S:state,$:s=>elements[s],setLines(){},setLineEnds(){},commitLines:x=>commits.push(x),lineLimit:()=>5,
- distributeChars:()=>{distributed++;return [{t:2},{t:3}]},store:{set(){}},syncLyrButtons(){},toast(){},usageLine:()=>'',pollJobs(){}});
+ distributeChars:()=>{distributed++;return [{t:2},{t:3}]},autoChars(l){l.chars=[{t:2},{t:3}];l.autoChars=true;distributed++},setInterval:()=>1,clearInterval(){},rollNotice(){},store:{set(){}},syncLyrButtons(){},toast(){},usageLine:()=>'',pollJobs(){}});
  vm.runInContext(src.slice(src.indexOf('function afterAlign('),src.indexOf('$("#force-align").onclick')),c);
  return {c,state,e:elements,commits,distributed:()=>distributed};
 }

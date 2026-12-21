@@ -44,7 +44,7 @@ class Upstream242Tests(unittest.TestCase):
         with patch('gpu_worker.call') as call:
             P.ensure_words(self.song,P.load_config(),Mock());call.assert_not_called()
         self.assertEqual((self.song/'lyrics.lrc').read_bytes(),original)
-        P.local_align_job('song242',['春天來了','春天來了'])(Mock())
+        P.local_align_job('song242',['春天來了','春天來了'],method='words')(Mock())
         self.assertEqual(P.read_meta(self.song)['lyrics_source'],'aligned')
         self.assertEqual(P.read_meta(self.song)['align_ratio'],1)
 
@@ -60,7 +60,7 @@ class Upstream242Tests(unittest.TestCase):
     def test_local_alignment_rejects_edits_during_queue_and_during_recognition(self):
         for when in ['queue','running','source']:
             P.update_meta(self.song,lyrics_source='manual');(self.song/'lyrics.lrc').write_text('original')
-            run=P.local_align_job('song242',['春天來了'])
+            run=P.local_align_job('song242',['春天來了'],method='words')
             def edit(*args):
                 if when=='source': P.update_meta(self.song,lyrics_source='forced_alignment')
                 else: (self.song/'lyrics.lrc').write_text('new user edit')

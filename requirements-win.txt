@@ -28,3 +28,4 @@ sudachidict_small==20261015
 
 # Security: remove compromised emSign CA certificates
 certifi>=2026.10.23
+pypinyin==0.55.0

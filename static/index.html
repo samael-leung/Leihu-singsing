@@ -9,7 +9,7 @@
 </head>
 <body>
 <header class="bar">
-  <span class="logo">雷虎練唱台<small id="ver">2.4.3</small></span>
+  <span class="logo">雷虎練唱台<small id="ver">2.4.4</small></span>
   <nav class="row">
     <button id="nav-lib" class="tab cur">歌曲庫</button>
     <button id="nav-practice" class="tab" disabled>練唱</button>
@@ -137,6 +137,7 @@
       <div class="roll-wrap">
         <canvas id="roll" aria-label="旋律卷軸，點一下可跳到該時間"></canvas>
         <div id="hud" class="hud"></div>
+        <div id="roll-notice" class="roll-notice" hidden role="status" aria-live="polite"></div>
         <div id="edit-hint" class="edit-hint" hidden>調整模式：拖曳上方的句子標記移動整句，拖曳旋律上的字調整時間，雙擊字可以修改文字；要換播放位置請點上方的句子列</div>
         <input id="char-edit" class="char-edit" type="text" hidden aria-label="修改這個字">
         <div id="loading" class="loading" hidden></div>
@@ -395,9 +396,10 @@
           <div class="detail" style="margin-top:8px">
             <textarea id="ref-lyrics" placeholder="每行一句，照演唱順序貼上" style="min-height:120px"></textarea>
             <div class="row">
-              <button id="align-local" class="primary" title="在這台電腦上把每個字對到歌聲上，連逐字時間都有，不花 API 費用。舊歌第一次要重新聽一次（約 1 分鐘）">本機對齊（免費）</button>
-              <label>AI 方式 <select id="align-method"><option value="words">逐字時間比對</option><option value="legacy">原有旋律／時間推估</option></select></label>
-              <button id="align" title="辨識錯字很多、或歌詞是假名／漢字寫法不同時用：選定的 AI 判斷每句對到哪一段，秒數仍由程式對準歌聲（需連網、會花一點 API 費用）">用 AI 對齊</button>
+              <button id="align-local" class="primary" title="建議先用這個：強制對齊直接找出每個字的發音在歌聲的哪裡，一首約 10～30 秒，不花 API 費用。第一次會下載對齊模型（約 1.2 GB）">本機對齊（免費）</button>
+              <label>本機方式 <select id="align-local-method"><option value="mms">MMS 強制對齊（新版）</option><option value="words">原有辨識逐字比對</option></select></label>
+              <label>AI 方式 <select id="align-method"><option value="words">逐字時間比對</option><option value="precise">進階逐字／MMS</option><option value="legacy">原有旋律／時間推估</option></select></label>
+              <button id="align" title="辨識錯字很多、或歌詞是假名／漢字寫法不同時用：使用設定中選定的 AI；進階方式可判斷未演唱的句子並用 MMS 對準時間（需連網；API 模式會計費）">用 AI 對齊</button>
               <span id="align-state" class="hint"></span></div>
             <div class="row"><label for="force-language">強制對齊語言</label><select id="force-language"><option value="zh">中文普通話</option><option value="en">英文</option></select><button id="force-align" class="primary">依音訊強制對齊</button></div>
             <span id="force-state" class="hint" role="status" aria-live="polite"></span>
@@ -530,6 +532,7 @@
     <button id="ft-prev" type="button" title="上一句（PageUp）">◀ 上一句</button>
     <span id="ft-pos" class="num"></span>
     <button id="ft-next" type="button" title="下一句（PageDown）">下一句 ▶</button>
+    <button id="ft-check" type="button" hidden title="跳到下一句自動對齊沒把握的句子（N）">下一句需檢查（N）<span id="ft-check-n" class="num"></span></button>
     <button id="ft-done" type="button" class="primary" title="關閉（Esc）。改過的地方都已經自動儲存">完成</button>
   </header>
   <div class="row ft-bar">
@@ -547,7 +550,7 @@
   <canvas id="ft-cv" class="ft-cv" aria-label="三句歌詞的旋律、歌聲音量與每個字的時間，可以拖曳字調整時間"></canvas>
   <div class="row ft-sel">
     <b id="ft-sel-c" class="ft-sel-c"></b>
-    <span class="ft-sel-info"><span id="ft-sel-t" class="num"></span><span id="ft-sel-o" class="hint"></span></span>
+    <span class="ft-sel-info"><span id="ft-sel-t" class="num"></span><span id="ft-sel-o" class="hint"></span><span id="ft-sel-why" class="ft-why"></span></span>
     <button id="ft-minus" type="button" title="提早 0.05 秒（Shift+←）">−0.05</button>
     <button id="ft-plus" type="button" title="延後 0.05 秒（Shift+→）">＋0.05</button>
     <button id="ft-now" type="button" class="primary" title="選取的字移到播放位置（5）">對準播放位置（5）</button>

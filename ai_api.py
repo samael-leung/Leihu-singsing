@@ -65,6 +65,41 @@ def summary():
     return result
 
 
+def _read_anthropic_stream(response):
+    """Collect one completed Messages SSE response, including tool JSON and usage."""
+    result, blocks, partial, done = {}, {}, {}, False
+    for raw in response:
+        line = raw.decode('utf-8').strip()
+        if not line.startswith('data: '):
+            continue
+        event = json.loads(line[6:])
+        kind = event.get('type')
+        if kind == 'error':
+            raise P.UserError('AI 串流回覆失敗，請稍後再試。')
+        if kind == 'message_start':
+            result = event['message']
+        elif kind == 'content_block_start':
+            blocks[event['index']] = dict(event['content_block'])
+        elif kind == 'content_block_delta':
+            index, delta = event['index'], event['delta']
+            if delta.get('type') == 'input_json_delta':
+                partial[index] = partial.get(index, '') + delta['partial_json']
+            elif delta.get('type') == 'text_delta':
+                blocks[index]['text'] = blocks[index].get('text', '') + delta['text']
+        elif kind == 'message_delta':
+            result.update(event.get('delta') or {})
+            result.setdefault('usage', {}).update(event.get('usage') or {})
+        elif kind == 'message_stop':
+            done = True
+            break
+    if not done:
+        raise P.UserError('AI 串流回覆中斷，歌詞尚未套用；請稍後再試。')
+    for index, text in partial.items():
+        blocks[index]['input'] = json.loads(text)
+    result['content'] = [blocks[i] for i in sorted(blocks)]
+    return result
+
+
 def _request(url, body=None, key=None, timeout=300, extra_headers=None):
     headers = {'Content-Type': 'application/json'}
     if key:
@@ -73,7 +108,7 @@ def _request(url, body=None, key=None, timeout=300, extra_headers=None):
     req = Request(url, data=None if body is None else json.dumps(body).encode(), headers=headers)
     try:
         with urlopen(req, timeout=timeout) as response:
-            result = json.load(response)
+            result = _read_anthropic_stream(response) if body and body.get('stream') else json.load(response)
     except HTTPError as e:
         # Do not echo request headers, credentials, or upstream response bodies.
         if e.code in (401, 403):
@@ -93,6 +128,29 @@ def _request(url, body=None, key=None, timeout=300, extra_headers=None):
 
 
 def _validate(data, schema):
+    if 'lines' in schema.get('properties', {}):
+        if not isinstance(data, dict) or set(data) != {'lines', 'notes'} or not isinstance(data['notes'], str):
+            raise P.UserError('AI 沒有回傳正確的逐字比對格式。')
+        values, rule = data['lines'], schema['properties']['lines']
+        if not isinstance(values, list) or not rule.get('minItems', 0) <= len(values) <= rule.get('maxItems', float('inf')):
+            raise P.UserError('AI 回傳的逐字比對數量與歌詞行數不符。')
+        previous = 0
+        for row in values:
+            if not isinstance(row, dict) or set(row) != {'sung', 'anchors', 'start'} or not isinstance(row['sung'], bool):
+                raise P.UserError('AI 回傳的逐字比對格式不正確。')
+            start, anchors = row['start'], row['anchors']
+            if start is not None and (isinstance(start, bool) or not isinstance(start, (int, float)) or not math.isfinite(start) or start < 0):
+                raise P.UserError('AI 回傳的歌詞時間格式不正確。')
+            if not isinstance(anchors, list) or (not row['sung'] and anchors):
+                raise P.UserError('AI 回傳的逐字配對格式不正確。')
+            position = 0
+            for pair in anchors:
+                if not isinstance(pair, list) or len(pair) != 2 or any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in pair):
+                    raise P.UserError('AI 回傳的字編號格式不正確。')
+                if pair[0] <= position or pair[1] <= previous:
+                    raise P.UserError('AI 回傳的逐字配對順序不正確。')
+                position, previous = pair
+        return data
     if 'matches' in schema.get('properties', {}):
         if not isinstance(data, dict) or set(data) != {'matches'}:
             raise P.UserError('AI 沒有回傳正確的歌詞比對格式。')
@@ -141,9 +199,9 @@ def ask_text(prompt, max_tokens, purpose, song=''):
         return text, usage
 
 
-def ask_tool(prompt, tool, max_tokens, purpose, song=''):
+def ask_tool(prompt, tool, max_tokens, purpose, song='', *, think=False):
     schema = dict(tool['input_schema'], additionalProperties=False)
-    text, usage = _call(prompt, max_tokens, purpose, song, schema)
+    text, usage = _call(prompt, max_tokens, purpose, song, schema, think=think)
     try:
         data = json.loads(text)
     except ValueError as e:
@@ -198,10 +256,11 @@ def ready(cfg=None):
         return False
 
 
-def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None):
+def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None, think=False):
     cfg = P.load_config() if cfg is None else cfg
     active = provider(cfg)
-    tool_name = 'match_lines' if schema and 'matches' in schema.get('properties', {}) else 'set_line_times'
+    props = schema.get('properties', {}) if schema else {}
+    tool_name = 'align_chars' if 'lines' in props else ('match_lines' if 'matches' in props else 'set_line_times')
     instruction = '請使用台灣繁體中文。若指定 JSON 格式，只回傳符合結構的 JSON。'
     if active == 'ollama':
         base, model = _settings(cfg)
@@ -238,13 +297,20 @@ def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None):
             text, finish = message.get('content'), choice.get('finish_reason')
             complete = finish == 'stop'
         elif active == 'claude':
+            if think:
+                model = cfg.get('claude_align_model') or model
             body = {'model': model, 'max_tokens': max_tokens, 'system': instruction,
                     'messages': [{'role': 'user', 'content': prompt}]}
             if schema:
                 body['tools'] = [{'name': tool_name, 'description': '回傳每行歌詞的比對結果', 'input_schema': schema}]
-                body['tool_choice'] = {'type': 'tool', 'name': tool_name}
-                body['thinking'] = {'type': 'between_tools'}
-                body['messages'][0]['content'] += '\n請直接呼叫工具回傳時間，不要先用文字說明或推理。'
+                if think:
+                    body['tool_choice'] = {'type': 'auto'}
+                    body['stream'] = True
+                    body['messages'][0]['content'] += '\n想清楚之後，請呼叫 align_chars 工具回傳結果。'
+                else:
+                    body['tool_choice'] = {'type': 'tool', 'name': tool_name}
+                    body['thinking'] = {'type': 'between_tools'}
+                    body['messages'][0]['content'] += '\n請直接呼叫工具回傳時間，不要先用文字說明或推理。'
             headers = {'x-api-key': key, 'anthropic-version': '2023-06-01'}
             try:
                 result = _request('https://api.anthropic.com/v1/messages', body, extra_headers=headers)
@@ -252,7 +318,7 @@ def _call(prompt, max_tokens, purpose, song, schema=None, cfg=None):
                 # Older Claude models may reject the new thinking setting with
                 # an unbilled HTTP 400. Retry once without it; never retry a
                 # truncated/billed response or a network/authentication error.
-                if not schema or not isinstance(error.__cause__, HTTPError) or error.__cause__.code != 400:
+                if 'thinking' not in body or not isinstance(error.__cause__, HTTPError) or error.__cause__.code != 400:
                     raise
                 result = _request('https://api.anthropic.com/v1/messages',
                                   {k: v for k, v in body.items() if k != 'thinking'}, extra_headers=headers)
