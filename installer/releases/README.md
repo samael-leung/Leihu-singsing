@@ -1,4 +1,26 @@
-# 整合版 2.4.3 — 合併上游 2.4.2，保留所有既有功能
+# 整合版 2.4.4 — 合併上游 2.4.3，保留所有既有功能
+
+2026-12-21 更新，只發佈至 `leihu-song-request-sync` 分支。
+
+- **已有整合版：[新版程式更新檔 Update.exe](./LeihuLiantai-windows-ai-choice-2.4.4-Update.exe)**
+- [首次安裝／修復用 Setup.exe](./LeihuLiantai-windows-ai-choice-2.4.4-Setup.exe)
+- [完整移除工具](./LeihuLiantai-windows-ai-choice-2.4.4-CleanUninstall.exe)
+
+上游 `dfa9eeb` 新增 MMS 強制對齊、低信心標記與 N 鍵逐句檢查、歌詞自動備份、合音段落、貼上框隨歌曲帶入、對齊完成短暫提示，以及歌詞顯示偏好保留。原有辨識逐字比對、旋律／時間推估與 Wav2Vec2 對齊均保留；新增的進階 AI／MMS 仍使用你選的本機／Claude／Gemini／OpenAI 與模型。Claude 長回覆以串流取得，不強制改用另一個付費模型。
+
+YouTube 下載／搜尋、Excel／CSV 與播放清單匯入、手動品質／模型／並行、各 AI 金鑰、每首歌／共用音量、雙向選歌、永久配對、點歌者／KEY／佇列、錄音分享、歌單回顧、搬移及所有前版功能保留。新舊對齊都保護排隊與執行期間的手動修改。
+
+**先儲存錄音、關閉練唱台，再執行 Update.exe，選原安裝資料夾。** 更新只覆蓋程式檔，不需重新處理完成的歌曲，不重裝 Python、套件或模型；歌曲、錄音、設定與配對會保留。首次用 MMS 時，程式會下載約 1.2 GB 模型及小型拼音套件；可選「原有辨識逐字比對」沿用原方式。支援由 Windows AI 選擇整合版 1.4.4～2.4.4 更新。首次安裝請使用 Setup.exe。
+
+來源合併提交：`1ecbccfa6d2edf7007bb2a1a8f06fe58fcc60261`。Python 266 項中 262 通過、4 項環境限定略過；JavaScript 27 項及三個 smoke 通過。包含真實 CPU CTC 核心合成測試、四個 AI 供應商受控回覆、低信心標記、歌詞備份、修改競爭、舊方式與模型快取沿用。全部原有核心具名函式、路由及 UI ID 均保留。
+
+Flask／Node／Chromium 驗證新舊對齊、低信心 N 鍵檢查／解除、提示自動消失、顯示偏好還原、YouTube 匯入／搜尋、手動品質／並行、雙向切歌／點歌者保留，沒有頁面程式錯誤。AI 與 MMS 聲學輸出採受控資料，實際比對、儲存與前端流程正常執行。三個 EXE 完整性檢查通過；Setup／Update 解壓後的 40 個檔案逐一符合原始碼，未包含個人資料、歌曲、金鑰或模型。更新資訊的大小與 SHA-256 已核對。實際 Windows GUI／GPU、完整 MMS 模型與付費 API 尚未在本次環境驗證。
+
+Update.exe：3,298,239 bytes；SHA-256 `e5f80e3aeee2ef0e7554107ee88db82cc92b64f7054e15a2e3179675fb9e4484`。
+
+---
+
+## 歷史：整合版 2.4.3 — 合併上游 2.4.2，保留所有既有功能
 
 2026-12-14 更新，只發佈至 `leihu-song-request-sync` 分支。
 
