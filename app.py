@@ -21,6 +21,7 @@ from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 import ai_api as C
 import forced_alignment as FA
 import youtube_playlist as YP
+import background_music as BM
 import model_setup as MS
 import pipeline as P
 import share as SH
@@ -29,11 +30,13 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.4.4"
+VERSION = "2.4.5"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
 song_request.register(app, list_songs=P.list_songs)
+background_music = BM.BackgroundMusic(P.ROOT)
+BM.register(app, background_music)
 _SETTINGS_LOCK = threading.Lock()   # 設定檔、分類清單：讀出→修改→存回 之間不讓別的請求插進來
 
 
@@ -64,7 +67,7 @@ def index():
 class _QuietPolls(logging.Filter):
     """畫面每 1～5 秒會來問一次狀態，這些成功的例行請求不寫進 logs/app.log（不然一個月就幾十 MB，
     也蓋掉真正有用的訊息）。失敗的照樣記。"""
-    QUIET = ('"GET /api/status', '"GET /api/overlay', '"GET /api/hotkeys/', '"GET /static/')
+    QUIET = ('"GET /api/status', '"GET /api/overlay', '"GET /api/hotkeys/', '"GET /static/', '"POST /api/background-music/session')
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()

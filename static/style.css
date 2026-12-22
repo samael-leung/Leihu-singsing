@@ -581,3 +581,10 @@ body.live .lyr-count { font-size: calc(48px * var(--ls)); }
   box-shadow: 0 6px 24px rgba(0, 0, 0, .35); pointer-events: none; transition: opacity .4s; }
 .roll-notice[hidden] { display: none; }
 .roll-notice.fade { opacity: 0; }
+
+/* Idle background music */
+#bgm-files { max-height: 180px; overflow: auto; margin: 0; padding-left: 24px; overflow-wrap: anywhere; }
+#bgm-files:empty { display: none; }
+#bgm-folder { width: 100%; min-width: 0; }
+#bgm-volume { flex: 1; min-width: 80px; }
+#bgm-status { margin: 0; overflow-wrap: anywhere; }

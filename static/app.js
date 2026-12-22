@@ -1923,6 +1923,7 @@ async function loadAudio() {
   } finally {
     if (req === S.audioReq) {
       S.loadingAudio = false; S.dirty = true;
+      if (!S.wantPlay && !S.playing) globalThis.backgroundMusic?.setBusy(false);
       if (S.wantPlay && S.bufs.inst) play();   // 載入期間按過播放：現在開始
     }
   }
@@ -1968,6 +1969,7 @@ function stopNodes() {
   S.nodes = {};
 }
 function play() {
+  globalThis.backgroundMusic?.setBusy(true);
   if (S.loadingAudio || !S.bufs.inst) {
     // 1.4.9：剛開歌或換 KEY 時分軌還在載入，以前按了沒反應；現在先記下來，載入完自動開始播放
     S.wantPlay = true;
@@ -2181,6 +2183,7 @@ function pause() {
   stopNodes(); S.playing = false;
   $("#play").textContent = "播放";
   if (S.rec) stopRecording();
+  globalThis.backgroundMusic?.setBusy(false);
   S.dirty = true;
 }
 function seek(t) {

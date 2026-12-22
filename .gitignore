@@ -44,3 +44,7 @@ hotkeys_status.json
 setlist.json
 .duet_cleaned
 setlists/
+
+# Personal idle background music and settings
+background-music/
+background-music.json

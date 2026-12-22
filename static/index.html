@@ -9,7 +9,7 @@
 </head>
 <body>
 <header class="bar">
-  <span class="logo">雷虎練唱台<small id="ver">2.4.4</small></span>
+  <span class="logo">雷虎練唱台<small id="ver">2.4.5</small></span>
   <nav class="row">
     <button id="nav-lib" class="tab cur">歌曲庫</button>
     <button id="nav-practice" class="tab" disabled>練唱</button>
@@ -20,6 +20,7 @@
   <button id="live-toggle" class="tab" title="直播時用：只留歌曲清單和大字歌詞，加上播放、KEY、音量和歌詞即時調整">直播模式</button>
   <a id="update-chip" class="chip new" href="https://github.com/samael-leung/Leihu-singsing/tree/leihu-song-request-sync/installer/releases" data-ext hidden title="更新會保留歌曲庫、錄音和設定"></a>
   <button id="ai-chip" class="chip" title="查看 AI 用量">AI：未設定</button>
+  <button id="btn-bgm" class="ghost" type="button" aria-haspopup="dialog">背景音樂</button>
   <button id="btn-settings" class="ghost">設定</button>
 </header>
 
@@ -705,6 +706,29 @@
   </div>
 </div>
 
+<div id="bgm-settings" class="modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="bgm-title">
+    <h1 id="bgm-title">閒置背景音樂</h1>
+    <label class="row"><input id="bgm-enabled" type="checkbox"> 沒有歌曲播放時自動播放背景音樂</label>
+    <p class="hint">開始練唱或錄音時暫停；暫停練唱、回到歌曲庫或歌曲播完後，從剛才的位置繼續。依檔名順序循環播放，使用練唱台的音樂輸出裝置。</p>
+    <label class="field"><span>背景音樂資料夾（也包含子資料夾）</span>
+      <input id="bgm-folder" type="text" placeholder="例如 F:\背景音樂" autocomplete="off">
+    </label>
+    <div><button id="bgm-pick" type="button" hidden>選擇資料夾</button></div>
+    <p class="hint">可放入 MP3、WAV、M4A、FLAC、OGG、AAC、Opus。使用預設路徑時，啟用後會建立 background-music 資料夾；放好音樂後按「儲存／重新掃描」。</p>
+    <label class="row" for="bgm-volume">背景音量 <input id="bgm-volume" type="range" min="0" max="100" value="20"> <output id="bgm-volume-n" for="bgm-volume">20%</output></label>
+    <p id="bgm-status" role="status" aria-live="polite">背景音樂已關閉</p>
+    <p id="bgm-warning" class="hint" role="alert"></p>
+    <span id="bgm-count" class="hint">0 首音樂</span>
+    <ol id="bgm-files" aria-label="背景音樂播放順序"></ol>
+    <div class="row">
+      <button id="bgm-save" type="button" class="primary">儲存／重新掃描</button>
+      <button id="bgm-unlock" type="button" hidden>繼續播放</button>
+      <span class="spacer"></span><button id="bgm-close" type="button" class="ghost">關閉</button>
+    </div>
+  </div>
+</div>
+
 <div id="settings" class="modal" hidden>
   <div class="sheet set-sheet" role="dialog" aria-modal="true" aria-labelledby="set-title">
     <h1 id="set-title">設定</h1>
@@ -826,5 +850,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="/static/song-request.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/background-music.js"></script>
+<script src="/static/background-music-ui.js"></script>
 </body>
 </html>
