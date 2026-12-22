@@ -1,11 +1,11 @@
 {
-  "tag_name": "v2.4.4",
+  "tag_name": "v2.4.5",
   "assets": [
     {
-      "name": "LeihuLiantai-windows-ai-choice-2.4.4-Update.exe",
-      "browser_download_url": "https://raw.githubusercontent.com/samael-leung/Leihu-singsing/refs/heads/leihu-song-request-sync/installer/releases/LeihuLiantai-windows-ai-choice-2.4.4-Update.exe",
-      "size": 3298239,
-      "digest": "sha256:e5f80e3aeee2ef0e7554107ee88db82cc92b64f7054e15a2e3179675fb9e4484"
+      "name": "LeihuLiantai-windows-ai-choice-2.4.5-Update.exe",
+      "browser_download_url": "https://raw.githubusercontent.com/samael-leung/Leihu-singsing/refs/heads/leihu-song-request-sync/installer/releases/LeihuLiantai-windows-ai-choice-2.4.5-Update.exe",
+      "size": 3303749,
+      "digest": "sha256:41859eb13bc659d48eabb90effa8a034a5c9d9ab974b682e3d152d03aa0a85b4"
     }
   ]
 }
