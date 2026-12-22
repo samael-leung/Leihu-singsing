@@ -1,6 +1,25 @@
-# 雷虎練唱台
+# 雷虎練唱台 macOS
 
-在自己電腦上跑的 Windows 練歌工具。匯入一首歌（音訊檔或 YouTube 網址），它會：
+原始上游 [LeihuTW/Leihu-singsing](https://github.com/LeihuTW/Leihu-singsing) **2.4.3**（`dfa9eeb`）的 macOS 移植版，分支 **`macos-upstream`**，支援 **Apple Silicon arm64 與 Intel x86_64**。現有 Windows 整合分支保留。
+
+## 下載與啟動
+
+下載本分支的 [Mac 安裝包](macos-installer/releases)，解壓到可寫入的資料夾（例如 `~/Applications/LeihuLiantai`）。需要 macOS 14+、[Homebrew](https://brew.sh) 與 Xcode Command Line Tools。
+
+1. 首次使用：雙擊 **Install-Mac.command**。
+2. 完成後：雙擊 **Start-Mac.command**。有 Chrome／Edge／Brave 時會開獨立練唱視窗，其餘使用預設瀏覽器。
+3. 修復套件：**Repair-Mac.command**；更新程式：**Update-Mac.command**。更新前先在啟動終端機按 Ctrl+C 停止練唱台。
+
+也可以在專案資料夾執行：
+
+```bash
+bash setup/install-mac.sh
+bash setup/start-mac.sh
+```
+
+詳見 **[Mac 使用與搬移說明](README_MACOS.md)**。安裝只準備套件，模型在首次使用功能時下載；原有歌曲不會重新分軌。更新包逐檔驗證 SHA-256，只更新程式檔並備份舊程式，保留歌曲、錄音、設定、金鑰、模型與 `.venv`。
+
+## 保留的上游功能
 
 - 用 AI 模型把歌拆成**主唱、合音、伴奏**三軌（有顯示卡時用高品質 Roformer 模型分離主唱與合音）
 - 分析主唱的**旋律**，可切換「原聲曲線」或「音符區塊」顯示
@@ -15,57 +34,16 @@
 
 歌曲處理都在本機完成（有 NVIDIA 顯示卡時用 GPU 加速）。只有兩個功能會連網使用 Claude，而且需要自己的 Anthropic API 金鑰：「Claude 精準對齊歌詞」和「練習建議」。
 
-## 安裝
+## Mac 相容性
 
-到 [Releases](../../releases) 下載最新版的 `LeihuLiantai-<版本>-Setup.exe`（雷虎練唱台安裝檔），雙擊安裝。安裝程式會自動：
+- 兩種晶片分別固定原生套件組合。Intel 使用最後一代官方 Mac PyTorch wheel，搭配相容的 audio-separator 與 CTranslate2。
+- 音訊分離、音高、Whisper 與 MMS 先採 CPU；仍使用隔離的處理子程序，保留標準／高品質模型路徑與備援。沒有宣稱 CUDA、CoreML 或 Metal 加速。
+- 保留原始上游 Claude 設定、MMS、逐字微調、歌詞備份、錄音評分、匯出與 OBS 歌詞畫面。YouTube 仍沿用上游「點左上標題五下開啟」的設定。
+- Finder 顯示匯出檔、瀏覽器中的原生資料夾選擇、外接磁碟辨識、OBS／Streamlabs 偵測及全域快捷鍵皆有 Mac 對應。
+- 麥克風及全域快捷鍵需要使用者授予 macOS 權限；原生 WebKit 桌面模式可選，錄音建議使用 Chrome。
 
-1. 下載內嵌版 Python 3.11（不影響電腦上原本的 Python）
-2. 偵測顯示卡，安裝對應的 PyTorch（CUDA 12.8／12.6 或 CPU 版）
-3. 下載分離與辨識模型（約 2 GB）
-4. 建立桌面與開始選單捷徑
+## 驗證與原始來源
 
-安裝視窗會顯示總進度和下載速度。第一次安裝需要連網，約 10–30 分鐘，之後可以離線使用。安裝中斷時重新執行安裝檔即可，會接著下載並自動修復不完整的檔案。詳細操作見 [使用說明](static/help.html)。
+`tests/` 驗證平台選擇、CPU provider、啟動與清理、原生資料夾參數、多視窗快捷鍵與更新資料保留。`.github/workflows/macos.yml` 為 Apple Silicon 與 Intel 各設原生安裝／載入檢查，模型不會在 CI 下載。原生硬體的麥克風、音效輸出、Quartz 權限及實際大型模型仍需 Mac 實機確認。
 
-系統需求：Windows 10/11 64 位元、約 8 GB 磁碟空間；建議 NVIDIA 顯示卡（驅動支援 CUDA 12.6 以上）。
-
-## 從原始碼建置安裝檔
-
-需要 [NSIS](https://nsis.sourceforge.io/)：
-
-```sh
-sh installer/build.sh
-```
-
-產生的安裝檔在 `installer/out/`。
-
-## 檔案結構
-
-| 檔案 | 用途 |
-| --- | --- |
-| `app.py` | 本機伺服器（Flask） |
-| `desktop.py` | 桌面視窗（pywebview），伺服器在另一個行程執行 |
-| `pipeline.py` | 分軌、音高、歌詞辨識、線上歌詞搜尋、歌曲庫 |
-| `claude_api.py` | 呼叫 Claude 並記錄 token 用量與費用 |
-| `share.py` | 錄音混音、匯出音訊、直式影片與成績卡 |
-| `installer.py` | 安裝時偵測顯示卡、安裝套件、下載模型 |
-| `setup/install.ps1` | 安裝檔呼叫的 PowerShell 安裝腳本 |
-| `installer/leihu.nsi` | NSIS 安裝檔腳本 |
-| `static/` | 介面（HTML／JS／CSS）與使用說明 |
-
-API 金鑰、歌曲庫、用量紀錄都存在安裝資料夾裡的 `config.json`、`library/`、`usage.json`，不會被提交到這個 repo（見 `.gitignore`）。
-
-## 使用的開源專案
-
-[audio-separator](https://github.com/nomadkaraoke/python-audio-separator)（UVR MDX-Net 模型）、[torchcrepe](https://github.com/maxrporter/torchcrepe)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper)、[OpenCC](https://github.com/BYVoid/OpenCC)、[pedalboard](https://github.com/spotify/pedalboard)、[yt-dlp](https://github.com/yt-dlp/yt-dlp)、[pywebview](https://github.com/r0x0r/pywebview)、[LRCLIB](https://lrclib.net/)。
-
-## 授權
-
-雷虎練唱台 © 2026 雷虎肯茲（Leihustore）。授權條款見 [LICENSE.md](LICENSE.md)（PolyForm Noncommercial 1.0.0，加上作者的附加許可）：
-
-- **可以**：個人練唱、學習，以及實況直播使用（包含有訂閱、贊助收入的實況）
-- **可以**：修改並免費分享原版或修改版，但須註明來源（雷虎練唱台／雷虎肯茲 Leihustore，附上本專案網址）並保留 LICENSE.md
-- **不可以**：把本工具或修改後的版本打包販售、收費散布，或做成付費商品、付費服務
-
-本工具使用 AI 開發，並調度多項 AI 工具協作，可能發生不明狀況。免費提供，安裝或使用即視同同意：使用過程中發生的任何狀況與損害由使用者自行承擔，開發者不負損害賠償責任。
-
-使用的第三方套件和模型各有自己的授權。匯入的歌曲與歌詞版權屬於原權利人，請只匯入你有權使用的音樂。
+完整原始說明：[README_UPSTREAM.md](README_UPSTREAM.md)。授權：[LICENSE.md](LICENSE.md)，保留原作者雷虎肯茲的版權與授權。

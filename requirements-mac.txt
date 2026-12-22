@@ -1,0 +1,12 @@
+# The installer selects one complete native profile. For manual pip installs:
+-r requirements-mac-common.txt
+torch==2.8.0; platform_machine == "arm64"
+torchaudio==2.8.0; platform_machine == "arm64"
+torchvision==0.23.0; platform_machine == "arm64"
+ctranslate2==4.4.0; platform_machine == "arm64"
+audio-separator[cpu]==0.30.2; platform_machine == "arm64"
+torch==2.2.2; platform_machine == "x86_64"
+torchaudio==2.2.2; platform_machine == "x86_64"
+torchvision==0.17.2; platform_machine == "x86_64"
+ctranslate2==4.0.0; platform_machine == "x86_64"
+audio-separator[cpu]==0.23.0; platform_machine == "x86_64"

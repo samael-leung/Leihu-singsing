@@ -21,3 +21,11 @@ installer/out/
 hotkeys_status.json
 .hotkeys_pause
 setlist.json
+
+# Native Mac runtime and package output
+.venv.backup-*/
+.macos-build/
+macos-installer/payload/
+macos-installer/out/
+hotkeys_status.json.tmp
+.DS_Store

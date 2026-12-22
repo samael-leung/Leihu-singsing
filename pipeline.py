@@ -43,8 +43,13 @@ def _apply_storage() -> None:
         c = json.loads(CONFIG_PATH.read_text("utf-8"))
     except Exception:
         c = {}
-    LIB = Path(c["library_dir"]) if c.get("library_dir") else DEFAULT_LIB
-    MODELS = Path(c["models_dir"]) if c.get("models_dir") else DEFAULT_MODELS
+    def location(value, default):
+        # A copied Windows config must not create an F:\... folder on a Mac.
+        if sys.platform == "darwin" and isinstance(value, str) and (re.match(r"^[A-Za-z]:[\\/]", value) or value.startswith("\\\\")):
+            return default
+        return Path(value).expanduser() if value else default
+    LIB = location(c.get("library_dir"), DEFAULT_LIB)
+    MODELS = location(c.get("models_dir"), DEFAULT_MODELS)
 
 
 _apply_storage()
@@ -3627,6 +3632,9 @@ def _process_names() -> set[str] | None:
 
 def _running_apps(names: list[str]) -> list[str] | None:
     """有在跑的直播軟體；查不到（不是「沒有」）時回傳 None，沿用上一次的結果。"""
+    if sys.platform == "darwin":
+        from macos_runtime import running_apps
+        return running_apps(names)
     if sys.platform != "win32" or not names:
         return []
     procs = _process_names()
@@ -5670,6 +5678,9 @@ def dir_size(p: Path) -> tuple[int, int]:
 def drives() -> list[dict]:
     """可以搬過去的磁碟（Windows：每個磁碟機代號的剩餘空間）。"""
     out = []
+    if sys.platform == "darwin":
+        from macos_runtime import volumes
+        return volumes()
     if sys.platform == "win32":
         import string
         for L in string.ascii_uppercase:

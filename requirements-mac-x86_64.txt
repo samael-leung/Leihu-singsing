@@ -1,0 +1,7 @@
+-r requirements-mac-common.txt
+# Last official Intel macOS PyTorch wheels and a compatible Separator/CT2 pair.
+torch==2.2.2
+torchaudio==2.2.2
+torchvision==0.17.2
+ctranslate2==4.0.0
+audio-separator[cpu]==0.23.0

@@ -22,12 +22,14 @@ import pipeline as P
 import share as SH
 import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
+import macos_runtime as MR
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
 VERSION = "2.4.3"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
+MR.register(app, P.ROOT)
 _SETTINGS_LOCK = threading.Lock()   # 設定檔、分類清單：讀出→修改→存回 之間不讓別的請求插進來
 
 
@@ -516,6 +518,8 @@ def sheet_template():
     if sys.platform == "win32":
         import subprocess
         subprocess.Popen(["explorer", "/select,", str(out)])
+    elif sys.platform == "darwin":
+        MR.reveal(out)
     return jsonify(path=str(out))
 
 
@@ -2042,6 +2046,8 @@ def _reveal(p: Path) -> None:
     if sys.platform == "win32":
         import subprocess
         subprocess.Popen(["explorer", "/select,", str(p)])
+    elif sys.platform == "darwin":
+        MR.reveal(p)
 
 
 @app.post("/api/setlist/add")
@@ -2097,6 +2103,8 @@ def open_overlay():
 
 def _app_browser() -> str | None:
     """找 Edge 或 Chrome（Windows 內建 Edge，通常一定找得到）。"""
+    if sys.platform == "darwin":
+        return MR.app_browser()
     if sys.platform != "win32":
         return None
     for env, rel in (("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"),
@@ -2563,6 +2571,8 @@ def _installed_copy() -> bool:
 
 def check_update() -> None:
     """啟動時到 GitHub 查一次最新版本，有新版就在畫面上方提示。沒網路或查不到就什麼都不顯示。"""
+    if sys.platform == "darwin":
+        return
     time.sleep(5)
     try:
         r = P._http_json("https://api.github.com/repos/LeihuTW/Leihu-singsing/releases/latest",

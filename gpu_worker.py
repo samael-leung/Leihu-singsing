@@ -139,6 +139,9 @@ def t_separate(P, progress, model: str, inp: str, out: str, overlap: int, autoca
     except Exception:
         pass
     from audio_separator.separator import Separator
+    if sys.platform == "darwin":
+        from macos_runtime import cpu_separator
+        Separator = cpu_separator(Separator)
     sep = Separator(output_dir=out, model_file_dir=str(P.MODELS / "uvr"),
                     output_format="WAV", sample_rate=P.SR, use_autocast=autocast,
                     # 高品質模型（Roformer）每一段音訊預設重複算 4 次再平均；2 次的結果幾乎一樣，時間約省一半

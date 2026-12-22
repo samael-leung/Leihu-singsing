@@ -1,0 +1,7 @@
+-r requirements-mac-common.txt
+# Matching native Apple Silicon wheels; CPU mode also avoids CoreML crashes.
+torch==2.8.0
+torchaudio==2.8.0
+torchvision==0.23.0
+ctranslate2==4.4.0
+audio-separator[cpu]==0.30.2

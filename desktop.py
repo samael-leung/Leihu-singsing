@@ -71,7 +71,7 @@ def wait_ready(base: str, proc: subprocess.Popen, timeout: float = 90) -> None:
 
 def allow_microphone(window, base_url: str, done: list) -> None:
     """自動允許本程式頁面使用麥克風；失敗時退回 WebView2 預設的詢問視窗。"""
-    if done:
+    if sys.platform != "win32" or done:
         return
     done.append(True)
     try:
