@@ -1,0 +1,10 @@
+{
+  "version": "2.4.3",
+  "build": 1,
+  "asset": {
+    "name": "LeihuLiantai-macOS-2.4.3-1.zip",
+    "url": "https://raw.githubusercontent.com/samael-leung/Leihu-singsing/refs/heads/macos-upstream/macos-installer/releases/LeihuLiantai-macOS-2.4.3-1.zip",
+    "size": 3664871,
+    "sha256": "ca368c4518e7dc084177cca89945dd80b84a73572819488c9d98c35def14ad32"
+  }
+}
