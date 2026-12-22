@@ -4,7 +4,7 @@
 
 ## 下載與啟動
 
-下載本分支的 [Mac 安裝包](macos-installer/releases)，解壓到可寫入的資料夾（例如 `~/Applications/LeihuLiantai`）。需要 macOS 14+、[Homebrew](https://brew.sh) 與 Xcode Command Line Tools。
+下載本分支的 [Mac 安裝包](https://github.com/samael-leung/Leihu-singsing/tree/macos-upstream/macos-installer/releases)，解壓到可寫入的資料夾（例如 `~/Applications/LeihuLiantai`）。需要 macOS 14+、[Homebrew](https://brew.sh) 與 Xcode Command Line Tools。
 
 1. 首次使用：雙擊 **Install-Mac.command**。
 2. 完成後：雙擊 **Start-Mac.command**。有 Chrome／Edge／Brave 時會開獨立練唱視窗，其餘使用預設瀏覽器。
@@ -43,6 +43,8 @@ bash setup/start-mac.sh
 - 麥克風及全域快捷鍵需要使用者授予 macOS 權限；原生 WebKit 桌面模式可選，錄音建議使用 Chrome。
 
 ## 驗證與原始來源
+
+Linux 的 15 項自動測試與 Chromium／Flask 瀏覽器驗證已通過：原生介面橋接、快捷鍵送到正確視窗、實際音訊播放／暫停、歌詞搜尋、MMS 儲存／低信心標記、CSV 匯出與上游 YouTube 解鎖／匯入／搜尋。原生 OS 邊界及聲學推論採受控測試資料。
 
 `tests/` 驗證平台選擇、CPU provider、啟動與清理、原生資料夾參數、多視窗快捷鍵與更新資料保留。`.github/workflows/macos.yml` 為 Apple Silicon 與 Intel 各設原生安裝／載入檢查，模型不會在 CI 下載。原生硬體的麥克風、音效輸出、Quartz 權限及實際大型模型仍需 Mac 實機確認。
 

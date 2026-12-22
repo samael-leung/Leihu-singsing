@@ -19,7 +19,7 @@ imageio-ffmpeg==0.6.0
 yt-dlp
 pillow>=13.0,<14
 sudachipy==0.6.10
-sudachidict_small
+sudachidict_small==20250129
 pypinyin==0.55.0
 pywebview==6.2.1
 pyobjc-core==11.1

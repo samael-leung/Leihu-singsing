@@ -35,12 +35,14 @@ class MacRuntimeTests(unittest.TestCase):
   for arch in ['arm64','x86_64']:self.assertEqual(M.architecture(arch),arch)
   with self.assertRaises(RuntimeError):M.architecture('i386')
  def test_cpu_separator_disables_mps_cuda_and_coreml_for_both_package_profiles(self):
-  class Base:pass
+  class Base:
+   def __init__(self,**kwargs):self.params=kwargs
   torch=types.SimpleNamespace(device=lambda s:types.SimpleNamespace(type=s))
   with patch.dict(sys.modules,torch=torch):
    for arch in ['arm64','x86_64']:
     sep=M.cpu_separator(Base)();sep.use_autocast=True;sep.setup_accelerated_inferencing_device()
     self.assertEqual(sep.torch_device.type,'cpu');self.assertEqual(sep.onnx_execution_provider,['CPUExecutionProvider']);self.assertFalse(sep.use_autocast)
+    self.assertEqual(sep.params['mdxc_params']['batch_size'],1)
  def test_folder_picker_passes_paths_as_arguments_and_cancel_is_not_an_error(self):
   folder=self.root/'含空白 "與引號"';folder.mkdir()
   with patch.object(M.subprocess,'run',return_value=types.SimpleNamespace(returncode=0,stdout=str(folder)+'\n',stderr='')) as run:

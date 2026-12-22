@@ -25,6 +25,13 @@ def architecture(machine=None):
 def cpu_separator(base):
     """Both pinned Separator APIs call this hook before constructing model sessions."""
     class MacCPUSeparator(base):
+        def __init__(self, *args, **kwargs):
+            params = dict(kwargs.get('mdxc_params') or {})
+            if params.get('batch_size') is None:
+                params['batch_size'] = 1
+            kwargs.update(mdxc_params=params, use_autocast=False)
+            super().__init__(*args, **kwargs)
+
         def setup_accelerated_inferencing_device(self):
             import torch
             self.torch_device = self.torch_device_cpu = torch.device('cpu')
