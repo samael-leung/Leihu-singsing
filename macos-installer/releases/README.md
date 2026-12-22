@@ -2,14 +2,15 @@
 
 來源上游：`dfa9eebe2c50b8de3aa35f20450d101f0fd93a74`；Mac 程式提交：`8c5cbad4eb8464ade825b27ec6d5254974f5e072`。只發佈至 `macos-upstream`，既有 Windows 與舊 Mac 分支保留。
 
-**[下載 Mac 安裝包](./LeihuLiantai-macOS-2.4.3-1.zip)**，支援原生 **Apple Silicon arm64 與 Intel x86_64**，需要 macOS 14+、Homebrew 與 Xcode Command Line Tools。
+## 發佈狀態更正
 
-1. 解壓到可寫入的資料夾，例如 `~/Applications/LeihuLiantai`。
-2. 首次雙擊 **Install-Mac.command**，或執行 `bash setup/install-mac.sh`。
-3. 完成後雙擊 **Start-Mac.command**。有 Chrome／Edge／Brave 時開獨立練唱視窗，否則使用預設瀏覽器。
-4. 修復：**Repair-Mac.command**；更新：關閉練唱台後執行 **Update-Mac.command**。
+這份 ZIP 是**尚未經 Apple Developer ID 簽署或公證的原始碼開發測試包**，不是已通過 Gatekeeper 的正式安裝包。先前「解壓後雙擊 Install-Mac.command」的使用者安裝說明不完整，現已撤回。
 
-這是包含程式與安裝腳本的 ZIP；原生套件會在目標 Mac 依晶片下載，不含 Windows EXE、Mac `.app`／DMG、內嵌 Python 或模型。模型在首次使用功能時下載。詳見包內 README_MACOS.md。
+macOS 顯示「Apple 無法驗證是否為惡意軟體」時，表示它無法驗證此下載腳本的來源；不等於已偵測到病毒，也不代表這份程式已經通過安全驗證。一般使用者請等待正式已簽署與公證的版本。這是維護者的發佈責任，使用者不需申請 Apple Developer 帳號。
+
+[原始碼測試 ZIP](./LeihuLiantai-macOS-2.4.3-1.zip) 保留供開發與審閱。檔案雜湊及完整性檢查不等同 Apple 發佈者簽署或公證。此處目前沒有已完成 Apple 認證的 `.pkg`／`.app`／DMG。
+
+正式流程與驗收條件：[Apple 簽署與公證](../../tools/MACOS_NOTARIZATION.md)。
 
 原始上游的分軌、音高、歌詞／MMS 對齊、逐字微調、錄音評分、匯出、OBS 歌詞與 Claude 功能均保留，核心 app.js 完整保留。音訊處理先採 CPU，模型仍放在隔離的處理程序。Intel 固定最後一代官方 PyTorch wheel 與相容的 Separator／CTranslate2；高品質模型保留標準模型備援。Mac 全域快捷鍵需要輔助使用／輸入監控權限；Chrome 錄音需要麥克風權限。
 

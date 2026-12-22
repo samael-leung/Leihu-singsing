@@ -21,7 +21,8 @@ def main():
     with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for p in files():z.write(p,'LeihuLiantai-macOS/'+p.relative_to(ROOT).as_posix())
         z.writestr('LeihuLiantai-macOS/package-manifest.json',json.dumps(manifest,ensure_ascii=False,indent=1))
-    metadata=dict(version=version,build=int(build),asset=dict(name=name,url=BASE+name,size=target.stat().st_size,sha256=hashlib.sha256(target.read_bytes()).hexdigest()))
+    metadata=dict(version=version,build=int(build),distribution='source-preview',apple_notarized=False,asset=dict(name=name,url=BASE+name,size=target.stat().st_size,sha256=hashlib.sha256(target.read_bytes()).hexdigest()))
     (out/'update.json').write_text(json.dumps(metadata,indent=2)+'\n')
+    print('Unsigned source preview; Apple notarization has not been performed.')
     print(target,metadata['asset']['size'],metadata['asset']['sha256'])
 if __name__=='__main__':main()

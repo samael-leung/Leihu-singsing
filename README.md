@@ -2,22 +2,17 @@
 
 原始上游 [LeihuTW/Leihu-singsing](https://github.com/LeihuTW/Leihu-singsing) **2.4.3**（`dfa9eeb`）的 macOS 移植版，分支 **`macos-upstream`**，支援 **Apple Silicon arm64 與 Intel x86_64**。現有 Windows 整合分支保留。
 
-## 下載與啟動
+## 發佈狀態：未完成 Apple 簽署與公證
 
-下載本分支的 [Mac 安裝包](https://github.com/samael-leung/Leihu-singsing/tree/macos-upstream/macos-installer/releases)，解壓到可寫入的資料夾（例如 `~/Applications/LeihuLiantai`）。需要 macOS 14+、[Homebrew](https://brew.sh) 與 Xcode Command Line Tools。
+目前的 ZIP 是**原始碼開發測試包**，尚未經 Apple Developer ID 簽署或 notarization（公證），不應標示為可直接雙擊安裝的正式 Mac 安裝包。macOS Gatekeeper 可能顯示「Apple 無法驗證是否為惡意軟體」；這表示無法驗證發佈來源，並不等於已偵測到病毒，也不代表本專案已通過安全驗證。
 
-1. 首次使用：雙擊 **Install-Mac.command**。
-2. 完成後：雙擊 **Start-Mac.command**。有 Chrome／Edge／Brave 時會開獨立練唱視窗，其餘使用預設瀏覽器。
-3. 修復套件：**Repair-Mac.command**；更新程式：**Update-Mac.command**。更新前先在啟動終端機按 Ctrl+C 停止練唱台。
+先前「解壓後直接雙擊 Install-Mac.command」的說明不完整，現已更正。**一般使用者請等待經合法 Developer ID 簽署、公證並通過 Gatekeeper 評估的正式安裝包。** 開發者帳號及簽署作業由發佈維護者負責，使用者不需為了安裝而申請帳號。
 
-也可以在專案資料夾執行：
+程式邏輯、平台相容性測試與 Apple 簽署／公證是不同的驗證；測試通過不代表 Gatekeeper 已接受。目前尚無已完成認證的 Mac 安裝檔。
 
-```bash
-bash setup/install-mac.sh
-bash setup/start-mac.sh
-```
-
-詳見 **[Mac 使用與搬移說明](README_MACOS.md)**。安裝只準備套件，模型在首次使用功能時下載；原有歌曲不會重新分軌。更新包逐檔驗證 SHA-256，只更新程式檔並備份舊程式，保留歌曲、錄音、設定、金鑰、模型與 `.venv`。
+- [Mac 功能、搬移與限制](README_MACOS.md)
+- [正式簽署、公證與發佈驗收流程](tools/MACOS_NOTARIZATION.md)
+- [原始碼開發測試包與驗證紀錄](macos-installer/releases)
 
 ## 保留的上游功能
 

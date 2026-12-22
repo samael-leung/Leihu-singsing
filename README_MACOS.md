@@ -1,6 +1,8 @@
 # Mac 安裝與使用
 
-本分支來自原始上游 2.4.3（`dfa9eebe2c50b8de3aa35f20450d101f0fd93a74`），Mac build 1。同時支援 Apple Silicon 與 Intel。
+本分支來自原始上游 2.4.3（`dfa9eebe2c50b8de3aa35f20450d101f0fd93a74`），Mac build 1，目標為 Apple Silicon 與 Intel。
+
+**目前是未經 Apple 簽署／公證的開發測試版本，尚無通過 Gatekeeper 驗證的正式安裝包。** 先前直接雙擊 `.command` 的使用者安裝說明不完整；macOS 可能阻擋這些下載的腳本。簽署與公證由發佈維護者負責，使用者不需申請開發者帳號。正式發佈要求見 [簽署與公證流程](tools/MACOS_NOTARIZATION.md)。
 
 ## 環境
 
@@ -11,7 +13,7 @@
 
 ## 安裝
 
-解壓下載的 Mac 安裝包，雙擊 `Install-Mac.command`。或在 Terminal 執行 `bash setup/install-mac.sh`。
+正式使用者安裝流程需等已簽署／公證的安裝包完成後再確認。目前 ZIP 及其中的 `.command` 腳本僅屬原始碼測試發佈，不應當成已受 Apple 驗證的安裝入口。
 
 安裝器辨識晶片並準備 Python 3.11、ffmpeg、編譯工具、音訊套件、pywebview 與 Quartz。Apple Silicon 使用 PyTorch 2.8.0／Separator 0.30.2，Intel 使用 PyTorch 2.2.2／Separator 0.23.0 與 CTranslate2 4.0.0；兩組都固定 NumPy 1.26.4，避免舊版 Intel 原生模組的 NumPy 2 ABI 衝突。安裝後會實際匯入套件並檢查 CPU provider 及 MMS API，不下載模型。
 
@@ -19,12 +21,7 @@
 
 ## 啟動與關閉
 
-雙擊 `Start-Mac.command`，或執行 `bash setup/start-mac.sh`。有 Chrome／Edge／Brave 時使用獨立 app-mode 視窗；未安裝時使用預設瀏覽器。
-
-- 一般瀏覽器：`bash setup/start-mac.sh browser`。
-- 原生 WebKit 視窗：`bash setup/start-mac.sh desktop`（錄音權限與輸出裝置選擇依 WebKit 支援）。
-- 伺服器模式：`bash setup/start-mac.sh server`。
-- 停止：在啟動的 Terminal 按 Ctrl+C；自動清理屬於這次啟動的伺服器、快捷鍵與模型子程序。
+完成可信安裝後，啟動器設計為使用 Chrome／Edge／Brave 的獨立 app-mode 視窗，未安裝時使用預設瀏覽器；另有原生 WebKit 視窗與伺服器模式。正式包的啟動入口仍需經 Mac 實機及 Gatekeeper 驗收。
 
 重複啟動同一份程式會沿用伺服器；其他程式占用預設 8765 時會選其他連接埠。沒有系統管理員權限或防火牆開放需求；伺服器只綁定本機位址。
 
@@ -42,7 +39,7 @@ Chrome 首次使用麥克風時按允許，並在「系統設定 → 隱私權�
 
 ## 更新與修復
 
-更新前按 Ctrl+C 停止練唱台，再雙擊 `Update-Mac.command`。下載固定 Mac 分支的安裝包，檢查大小與 SHA-256、每個程式檔的 SHA-256、目錄及連結限制，備份舊程式到 `logs/mac-update-backups/` 後更新程式；寫入失敗時恢復已改過的程式檔。歌曲、錄音、模型、金鑰與設定不在更新清單中。接著檢查／補齊此晶片的套件；套件步驟中斷可用 Repair-Mac.command 重試。
+更新器設計在停止練唱台後套用更新；目前 `Update-Mac.command` 同樣尚未完成 Apple 簽署／公證，不能當成正式已驗證的更新入口。下載固定 Mac 分支的安裝包，檢查大小與 SHA-256、每個程式檔的 SHA-256、目錄及連結限制，備份舊程式到 `logs/mac-update-backups/` 後更新程式；寫入失敗時恢復已改過的程式檔。歌曲、錄音、模型、金鑰與設定不在更新清單中。接著檢查／補齊此晶片的套件；套件步驟中斷可用 Repair-Mac.command 重試。
 
 `Repair-Mac.command` 不會刪除資料。若發現 `.venv` 的晶片或 Python 不同，會先更名備份，再重建原生套件。Mac 不執行 Windows 的 Update.exe，也不會顯示 Windows 安裝檔更新提示。
 
