@@ -91,7 +91,7 @@ def volumes():
     for path in roots:
         try:
             usage=shutil.disk_usage(path)
-            out.append(dict(path=str(path),free=usage.free,total=usage.total))
+            out.append(dict(path=str(path).rstrip("/")+"/",free=usage.free,total=usage.total))
         except OSError:
             pass
     return out

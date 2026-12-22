@@ -54,6 +54,11 @@ class MacRuntimeTests(unittest.TestCase):
  def test_obs_streamlabs_process_names_are_detected_on_mac(self):
   result=types.SimpleNamespace(returncode=0,stdout='/Applications/OBS.app/Contents/MacOS/OBS\n/Applications/Streamlabs Desktop.app/Contents/MacOS/Streamlabs\n')
   with patch.object(M.subprocess,'run',return_value=result):self.assertEqual(M.running_apps(['obs64.exe','Streamlabs OBS.exe','vMix64.exe']),['obs64.exe','Streamlabs OBS.exe'])
+ def test_external_volume_paths_work_with_the_upstream_storage_picker(self):
+  with patch('pathlib.Path.glob',return_value=[self.root]):
+   drives=M.volumes()
+  row=next(row for row in drives if row['path']==str(self.root)+'/')
+  self.assertEqual(Path(row['path']+'雷虎練唱台資料').parent,self.root)
  def test_hotkeys_preserve_actions_modifiers_and_explicitly_report_keys_without_mac_codes(self):
   mapping,failed=K.bindings(dict(hotkeys={'play':'Ctrl+Alt+Space','flag':'Win+F13','plus':'F24'}))
   self.assertEqual(mapping[(K.MODIFIERS['Ctrl']|K.MODIFIERS['Alt'],49)],'play');self.assertIn('plus',failed)

@@ -20,7 +20,10 @@ if [[ "$arch" == arm64 && "$prefix" == /usr/local ]]; then echo 'Apple Silicon �
 if [[ "$arch" == x86_64 && "$prefix" == /opt/homebrew ]]; then echo 'Intel Mac 請使用原生 Intel Homebrew。' >&2; exit 1; fi
 mkdir -p logs
 printf 'Mac 安裝：%s / %s\n' "$arch" "$mac_version"
-brew install python@3.11 ffmpeg cmake pkg-config libsndfile libsamplerate
+export HOMEBREW_NO_AUTO_UPDATE=1
+for formula in python@3.11 ffmpeg cmake pkg-config libsndfile libsamplerate; do
+  if ! brew list --versions "$formula" >/dev/null 2>&1; then brew install "$formula"; fi
+done
 mac_python="$(brew --prefix python@3.11)/bin/python3.11"
 "$mac_python" -c 'import platform,sys; assert sys.version_info[:2]==(3,11); assert platform.machine()==sys.argv[1], "Homebrew Python 與晶片不符"' "$arch"
 if [[ -d .venv ]] && ! .venv/bin/python -c 'import platform,sys; assert sys.version_info[:2]==(3,11) and platform.machine()==sys.argv[1]' "$arch" 2>/dev/null; then

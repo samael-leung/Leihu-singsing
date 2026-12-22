@@ -1,7 +1,6 @@
 """Native Mac launcher with safe server reuse, readiness checks and child cleanup."""
 from __future__ import annotations
 import argparse
-import contextlib
 import fcntl
 import json
 import os
@@ -60,7 +59,9 @@ def main(argv=None):
     parser=argparse.ArgumentParser();parser.add_argument('--mode',choices=['app','browser','desktop','server'],default='app');parser.add_argument('--no-hotkeys',action='store_true');args=parser.parse_args(argv)
     if sys.platform!='darwin':raise RuntimeError('請使用 Mac 啟動器。')
     M.architecture();os.chdir(ROOT);(ROOT/'logs').mkdir(exist_ok=True)
-    for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP):signal.signal(sig,lambda *_:(_ for _ in ()).throw(KeyboardInterrupt()))
+    def interrupt(*_):
+        raise KeyboardInterrupt()
+    for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP):signal.signal(sig,interrupt)
     proc=helper=None
     env=dict(os.environ,LEIHU_MAC_HOTKEY_TOKEN=secrets.token_urlsafe(32),PYTHONUNBUFFERED='1')
     try:

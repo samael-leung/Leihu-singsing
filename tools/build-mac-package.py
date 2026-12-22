@@ -8,7 +8,7 @@ def files():
     paths=[p for p in ROOT.glob('*.py') if p.name!='installer.py']
     for folder in ['static','tests','tools']:
         paths.extend(p for p in (ROOT/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc')
-    paths.extend(ROOT/name for name in ['README.md','README_MACOS.md','README_UPSTREAM.md','LICENSE.md','SECURITY_UPDATE_2026-10.md','VERSION','MACOS_VERSION',
+    paths.extend(ROOT/name for name in ['README.md','README_MACOS.md','README_UPSTREAM.md','LICENSE.md','VERSION','MACOS_VERSION',
         'requirements-mac.txt','requirements-mac-common.txt','requirements-mac-arm64.txt','requirements-mac-x86_64.txt',
         'Install-Mac.command','Start-Mac.command','Repair-Mac.command','Update-Mac.command','setup/install-mac.sh','setup/start-mac.sh','setup/update-mac.sh'])
     return sorted(set(paths))

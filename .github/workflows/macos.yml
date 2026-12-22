@@ -2,7 +2,13 @@ name: macOS native runtime
 on:
   push:
     branches: [macos-upstream]
+    paths-ignore:
+      - "**/*.md"
+      - "macos-installer/releases/**"
   workflow_dispatch:
+concurrency:
+  group: macos-native-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -28,7 +34,12 @@ jobs:
       - name: Confirm native architecture
         run: python -c 'import platform; assert platform.machine()=="${{ matrix.arch }}", platform.machine()'
       - name: Native audio prerequisites
-        run: brew install ffmpeg cmake pkg-config libsndfile libsamplerate
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          for formula in ffmpeg cmake pkg-config libsndfile libsamplerate; do
+            if ! brew list --versions "$formula" >/dev/null 2>&1; then brew install "$formula"; fi
+          done
       - name: Install architecture profile
         run: |
           python -m pip install --upgrade pip wheel

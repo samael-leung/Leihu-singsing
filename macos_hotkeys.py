@@ -28,7 +28,7 @@ MASK=sum(MODIFIERS.values())
 
 def combo(value):
     if not H.parse(value):return None
-    *mods,key=value.split('+')
+    *mods,key=[p.strip() for p in value.split('+') if p.strip()]
     if key not in CODES:return None
     return sum(MODIFIERS[m] for m in mods),CODES[key]
 
