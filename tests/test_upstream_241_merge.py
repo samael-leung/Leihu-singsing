@@ -55,7 +55,7 @@ class Upstream241Tests(unittest.TestCase):
             self.assertEqual(P.read_meta(self.song)['vocal_mode'], selected)
 
     def test_legacy_chorus_scan_waits_for_any_custom_job_and_does_not_duplicate(self):
-        P.update_meta(self.song, split_suspect=4, lead_fix=P.LEAD_FIX_V, lead_fix_lrc=0,
+        P.update_meta(self.song, split_suspect=4, lead_fix=P.LEAD_FIX_V, block_fix=P.BLOCK_FIX_V, lead_fix_lrc=0,
                       notes=[P.SPLIT_NOTE + '：4 句'])
         job = self.jobs.submit('playlist', 'song241', Mock(), label='playlist:fixture')
         with patch.object(P, 'live_status', return_value={'hold': False}), patch.object(web.time, 'sleep'), \

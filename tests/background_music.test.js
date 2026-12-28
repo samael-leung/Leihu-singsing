@@ -60,7 +60,7 @@ test('rescanning after a media error reloads the file, and late errors between t
 });
 test('real practice hooks silence background music even while song audio is loading and release it on pause',()=>{
  const source=fs.readFileSync('static/app.js','utf8'),events=[];
- const context={S:{loadingAudio:true,bufs:{},nodes:{},playing:false},backgroundMusic:{setBusy:x=>events.push(x)},$:()=>({textContent:''}),toast(){},stopNodes(){},cur:()=>0,stopRecording(){}};
+ const context={S:{loadingAudio:true,bufs:{},nodes:{},playing:false},backgroundMusic:{setBusy:x=>events.push(x)},$:()=>({textContent:''}),toast(){},stopNodes(){},overlaySync(){},cur:()=>0,stopRecording(){}};
  vm.runInNewContext(source.slice(source.indexOf('function play()'),source.indexOf('/* 1.4.5：音量標準化')),context);
  const p=source.indexOf('function pause()');vm.runInNewContext(source.slice(p,source.indexOf('function seek(',p)),context);
  context.play();assert.equal(context.S.wantPlay,true);assert.deepEqual(events,[true]);context.pause();assert.deepEqual(events,[true,false]);

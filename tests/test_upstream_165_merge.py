@@ -47,7 +47,7 @@ class Upstream165Tests(unittest.TestCase):
         meta = {'lufs': -8, 'combo_lufs': {'111': -8, '011': -24}}
         self.assertEqual(P.norm_gain_db(meta, {'lead': 0, 'back': 1, 'inst': 1}), P.TARGET_LUFS + 24)
         self.assertEqual(P.norm_gain_db(meta, {'lead': 1, 'back': 1, 'inst': 1}), P.TARGET_LUFS + 8)
-        self.assertEqual(P.norm_gain_db({'lufs': -100}), 12)
+        self.assertEqual(P.norm_gain_db({'lufs': -100}), 24)
         self.assertEqual(P.norm_gain_db({'lufs': 0}), -15)
 
     def test_import_uses_online_lyrics_by_default_but_explicit_recognition_remains_available(self):

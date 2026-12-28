@@ -17,11 +17,15 @@
 
 ## Windows 安裝（windows-ai-choice）
 
-目前整合版 **2.4.5** 已合併上游 **2.4.3**（`dfa9eeb`），只更新 `leihu-song-request-sync` 分支。保留所有既有功能並整合新功能；YouTube 單曲下載、歌名搜尋、Excel／CSV 批次匯入、播放清單匯入與 CSV 匯出維持直接可用，無須隱藏解鎖，也不受舊版 `yt_enabled=false` 設定影響。新增可點選／鍵盤操作的音訊匯入框、更多檔案選取格式、顯示卡記憶體判斷、記錄檔輪替／例行查詢降噪，以及搬移期間保留讀取。既有雙向點歌同步、模糊歌名／永久配對、點歌者、AI 選擇、音訊強制對齊、歌單匯出／回顧、歌曲庫搬移與先前全部自訂功能都保留。
+目前整合版 **2.4.6** 已合併上游 **2.4.5**（`c765e19`），只更新 `leihu-song-request-sync` 分支。保留所有既有功能並整合新功能；YouTube 單曲下載、歌名搜尋、Excel／CSV 批次匯入、播放清單匯入與 CSV 匯出維持直接可用，無須隱藏解鎖，也不受舊版 `yt_enabled=false` 設定影響。新增可點選／鍵盤操作的音訊匯入框、更多檔案選取格式、顯示卡記憶體判斷、記錄檔輪替／例行查詢降噪，以及搬移期間保留讀取。既有雙向點歌同步、模糊歌名／永久配對、點歌者、AI 選擇、音訊強制對齊、歌單匯出／回顧、歌曲庫搬移與先前全部自訂功能都保留。
 
-到 [installer/releases](installer/releases) 下載 `LeihuLiantai-windows-ai-choice-2.4.5-Setup.exe`。安裝到可寫入的資料夾，首次開啟後選擇 AI 模式。安裝程式先準備 Python、音訊套件及 UVR／Whisper；這一步不會下載 Ollama 或本機語言模型。已有安裝請關閉程式，安裝到原位置並選「更新」，保留歌曲、錄音與設定。
+本次整合上游歌詞對齊、音量重算與啟動／磁碟效能改善，保留舊版辨識語言、重新辨識、逐句調整與獨立視窗。修正 LeihuLiveVocal 自動模式的播放狀態同步：背景音樂不算練唱，播放／暫停立即送出，視窗被遮住仍同步，多視窗不互相覆寫，關閉／逾時／播完會回到講話。保留背景音樂暫停及原位置續播。插件使用的 JSON 布林值優先傳送，避免長歌詞或其他 true 欄位干擾 DLL 的簡化讀法。DLL 本身不需更換。
 
-已安裝 Windows AI 選擇版 1.4.4～2.4.5 者，使用 `LeihuLiantai-windows-ai-choice-2.4.5-Update.exe` 即可更新至本版；先儲存錄音、關閉程式，再選原安裝資料夾。這個程式更新檔不下載或重裝 Python、套件、模型，也不修改歌曲、錄音與設定。尚未完成安裝或更舊版本請使用完整 Setup.exe。
+LeihuLiveVocal/1.0 固定讀取 `http://127.0.0.1:8765/api/overlay`，請確認練唱台使用 8765，並在插件啟用 AutoLink；若另有舊練唱台占用該埠，先關閉它再啟動新版。
+
+到 [installer/releases](installer/releases) 下載 `LeihuLiantai-windows-ai-choice-2.4.6-Setup.exe`。安裝到可寫入的資料夾，首次開啟後選擇 AI 模式。安裝程式先準備 Python、音訊套件及 UVR／Whisper；這一步不會下載 Ollama 或本機語言模型。已有安裝請關閉程式，安裝到原位置並選「更新」，保留歌曲、錄音與設定。
+
+已安裝 Windows AI 選擇版 1.4.4～2.4.6 者，使用 `LeihuLiantai-windows-ai-choice-2.4.6-Update.exe` 即可更新至本版；先儲存錄音、關閉程式，再選原安裝資料夾。這個程式更新檔不下載或重裝 Python、套件、模型，也不修改歌曲、錄音與設定。尚未完成安裝或更舊版本請使用完整 Setup.exe。
 
 本機模式按「儲存」後才會沿用或安裝 Ollama、自動選模、下載並驗證回覆。下載中斷可再次儲存續傳。Ollama 官方 Windows 安裝檔會驗證 Authenticode 簽章，不會繞過驗證。API 模式不需要 Ollama，也不會下載本機語言模型。
 

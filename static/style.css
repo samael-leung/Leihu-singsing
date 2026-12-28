@@ -262,13 +262,6 @@ textarea { width: 100%; min-height: 160px; resize: vertical; font-family: var(--
   background: var(--panel); border: 1px solid var(--melody); color: var(--ink); cursor: pointer; }
 .char-edit { position: absolute; width: 5em; font-family: var(--lyric); font-size: 16px; padding: 2px 4px; z-index: 3; }
 #roll.editing { cursor: ew-resize; }
-.timing { display: grid; gap: 2px; max-height: 320px; overflow: auto; }
-.trow { display: grid; grid-template-columns: 92px auto minmax(0, 1fr); gap: 6px; align-items: center; padding: 3px 4px; border-radius: 6px; }
-.trow.cur { background: var(--shade); }
-.trow input { width: 92px; font-family: var(--mono); font-size: 12.5px; padding: 3px 6px; }
-.trow .btns { display: flex; gap: 2px; }
-.trow .btns button { padding: 2px 7px; font-size: 12px; }
-.trow .tx { font-family: var(--lyric); font-size: 15px; overflow-wrap: anywhere; }   /* 1.6.5：長句換行，不再被截掉 */
 .ls-results { display: grid; gap: 6px; }
 .ls-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 4px; }
 .ls-item .h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
@@ -588,3 +581,13 @@ body.live .lyr-count { font-size: calc(48px * var(--ls)); }
 #bgm-folder { width: 100%; min-width: 0; }
 #bgm-volume { flex: 1; min-width: 80px; }
 #bgm-status { margin: 0; overflow-wrap: anywhere; }
+/* 2.4.4：幾百首歌時，畫面外的歌先不排版，歌曲庫開啟和切換比較快 */
+#songs > .song { content-visibility: auto; contain-intrinsic-size: auto 92px; }
+/* 2.4.5：貼上歌詞＋自動對齊放在歌詞面板最上面 */
+.align-box { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.align-box label { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.align-box textarea { min-height: 120px; }
+.align-done { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--good) 40%, transparent); background: color-mix(in srgb, var(--good) 10%, transparent); }
+.align-done[hidden] { display: none; }
+.align-done b { color: var(--good); }

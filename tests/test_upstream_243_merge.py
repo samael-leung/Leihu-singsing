@@ -33,13 +33,24 @@ class Upstream243Tests(unittest.TestCase):
         (self.song/P.WORDS_FILE).write_text(json.dumps(self.words));(self.song/'lyrics_auto.lrc').write_text('[00:01.00]春天\n[00:03.00]來了\n')
         p=patch.object(P,'_onsets',return_value=(np.array([]),np.array([])));p.start();self.addCleanup(p.stop)
 
-    def test_mms_worker_keeps_low_confidence_positions_back_ranges_and_cpu_during_live(self):
+    def test_auto_aligned_saves_keep_each_provider_and_completion_time(self):
+        for source in ['aligned', 'claude', 'ollama', 'openai', 'gemini']:
+            P.update_meta(self.song, lyrics_source=source, align_method='legacy', aligned_at=123)
+            r=self.client.put('/api/songs/song243/lyrics',json={'lrc':self.old,'aligned':True})
+            self.assertEqual(r.status_code,200)
+            meta=P.read_meta(self.song)
+            self.assertEqual(meta['lyrics_source'],source)
+            self.assertEqual(meta['aligned_at'],123)
+        self.client.put('/api/songs/song243/lyrics',json={'lrc':self.old+'edited'})
+        self.assertEqual(P.read_meta(self.song)['lyrics_source'],'manual')
+
+    def test_mms_worker_keeps_low_confidence_positions_online_hints_and_cpu_during_live(self):
         P.update_meta(self.song,back_ranges=[[5,8]])
         units=[dict(line=0,pos=0,start=1,conf=.95),dict(line=0,pos=1,start=1.4,conf=.3,reasons=['發音不清楚']),dict(line=1,pos=0,start=3,conf=.9)]
         with patch('gpu_worker.call',return_value=units) as call,patch.object(P,'live_status',return_value={'hold':True}):
             out,check=P.mms_align_lines(self.song,self.lines,skip=[1])
         self.assertEqual(out[0]['chars'],[(0,1),(1,1.4)]);self.assertEqual(check,self.check)
-        self.assertEqual(call.call_args.args,('mms',str(self.song),self.lines,[1],[[5,8]],True));self.assertTrue(call.call_args.kwargs['cpu'])
+        self.assertEqual(call.call_args.args,('mms',str(self.song),self.lines,[1],{},True));self.assertTrue(call.call_args.kwargs['cpu'])
 
     def test_default_local_mms_saves_review_flags_backup_and_existing_audio(self):
         original_audio=(self.song/'lead.flac').read_bytes()

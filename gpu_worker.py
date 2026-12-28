@@ -222,7 +222,7 @@ def t_whisper(P, progress, y16, cfg: dict, want: str, per_song: bool) -> dict:
         del model
 
 
-def t_mms(P, progress, song_dir: str, lines: list, skip: list, back_ranges, cpu: bool = False) -> list:
+def t_mms(P, progress, song_dir: str, lines: list, skip: list, hints=None, cpu: bool = False) -> list:
     """2.5.0 歌詞逐字強制對齊（MMS）。"""
     import mms_align as M
     d = Path(song_dir)
@@ -233,8 +233,16 @@ def t_mms(P, progress, song_dir: str, lines: list, skip: list, back_ranges, cpu:
         notes = [(float(a), float(b), float(m)) for a, b, m in pj.get("notes", [])]
     except Exception:
         pass
-    return M.align(d, lines, P.MODELS, notes, back_ranges=back_ranges, skip=skip, progress=progress,
-                   device="cpu" if cpu else None)
+    import faulthandler
+    try:   # 平常 5～40 秒；卡住時把停在哪一行寫進 app.log，才查得到原因
+        faulthandler.dump_traceback_later(45, repeat=True, file=sys.stdout)
+    except Exception:
+        pass
+    try:
+        return M.align(d, lines, P.MODELS, notes, skip=skip, progress=progress,
+                       device="cpu" if cpu else None, hints=hints)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 TASKS = {"probe": t_probe, "separate": t_separate, "pitch": t_pitch, "whisper": t_whisper, "mms": t_mms}

@@ -48,3 +48,8 @@ setlists/
 # Personal idle background music and settings
 background-music/
 background-music.json
+.song_cache.json
+.duet_cleaned
+.hui_fixed
+.twp_fixed.json
+queue.json
