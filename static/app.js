@@ -351,14 +351,13 @@ function openReprocess(s) {
     $("#rp-dlg").hidden = true;
     try {
       if (v === "max") await reprocessMax(s.id);
-      else { await setVocalMode(s.id, !group); s.vocal_mode = group ? null : "all"; if (S.song && S.song.id === s.id) syncGroupBtn(); }
+      else { await setVocalMode(s.id, !group); s.vocal_mode = group ? null : "all"; }
       pollJobs();
     } catch (e) { toast(e.message); }
   };
 }
 $("#rp-close").onclick = () => ($("#rp-dlg").hidden = true);
 $("#more-reprocess").onclick = () => openReprocess(S.song);
-$("#lyr-rp").onclick = () => openReprocess(S.song);
 $$("[data-live-preset]").forEach(b => (b.onclick = () => $(`[data-preset="${b.dataset.livePreset}"]`).click()));
 /* 音量：只影響歌曲（主唱／合音／伴奏），導引音和麥克風不受影響 */
 S.masterVol = store.get("masterVol", 1);
@@ -692,7 +691,6 @@ $("#lv-now").onclick = () => liveAdjust("cur");
 $("#lv-next").onclick = () => liveAdjust("next");
 $("#lv-minus").onclick = () => liveAdjust("cur", -0.1);
 $("#lv-plus").onclick = () => liveAdjust("cur", 0.1);
-$("#lv-pop").onclick = () => $("#timing-pop").click();
 /* 自訂全域快捷鍵（設定視窗） */
 const HK_NAMES = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]",
   Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`", Space: "空白鍵", Up: "↑", Down: "↓", Left: "←", Right: "→" };
@@ -1238,7 +1236,8 @@ function renderSongs() {
     $$(".note", el).forEach((n, i) => {
       const text = s.notes[i];
       $("span", n).textContent = text
-        .replace(/(歌曲庫)?「(重新處理|更多…) → 只重新辨識歌詞」/g, "練唱畫面歌詞面板的「重新辨識歌詞」");   // 2.3.7：舊說明裡的選單名稱
+        .replace(/，?或用(練唱畫面歌詞面板的「重新辨識歌詞」|(歌曲庫)?「(重新處理|更多…) → 只重新辨識歌詞」)(自動辨識|再試一次)?/g, "後按「本機對齊」")   // 2.4.5：這個按鈕拿掉了
+        .replace(/和逐句調整微調/g, "或「調整歌詞」微調");
       n.classList.toggle("info", /^已自動|已自動改用合唱模式/.test(text));   // 只是說明做了什麼，不用紅字
       $(".note-x", n).onclick = async () => {   // 2.4.1：說明可以按 ✕ 收掉
         try {
@@ -1755,7 +1754,8 @@ async function openSong(id) {
   if (req !== S.openReq) return;
   pause();
   S.bufs = {}; S.dur = 0;   // 上一首的音訊先清掉：新的這首還沒載好（或載入失敗）時按播放，不會播到上一首
-  S.song = song; titles[id] = song.title; syncGroupBtn(); syncFlagBtns();
+  S.song = song; titles[id] = song.title; syncFlagBtns();
+  if (song.loudness_stale) waitLoudness(id);
   { const e = LIB.songs.find(x => x.id === id);
     if (e && e.lyrics_recheck && !LIVE.on) toast("這首重新分離後，歌詞和歌聲對不太上，建議重新匯入歌詞（搜尋線上歌詞或重新貼上）", 6000); }
   if (window.LIVE) { LIVE.played = 0; LIVE.logged = null; }
@@ -1765,7 +1765,7 @@ async function openSong(id) {
   applyLyrState(lyr);
   $("#lrc").value = lyr.lrc;
   setLines(lyr.lrc);
-  fillRefLyrics(lyr.lrc);
+  fillRefLyrics(lyr.lrc); $("#align-state").textContent = ""; $("#align-cost").textContent = "";
   const saved = store.get(`song:${id}`, {});
   // 歌曲資料裡的預設 KEY 比這台電腦上次記住的新（例如剛從表單匯入或改了預設 KEY）就用預設 KEY
   const useDefault = song.key_set_at && !(saved.at > song.key_set_at * 1000);
@@ -1826,7 +1826,7 @@ async function loadAudio() {
         if (req !== S.audioReq) throw Object.assign(new Error("已切換"), { cancelled: true });
         busy.textContent = j.status === "queued"
           ? `準備 ${label}：等待前面 ${j.ahead || 1} 個工作完成…`
-          : `${j.step}（${Math.round(j.progress * 100)}%）　第一次轉換這個 KEY 需要一點時間，之後會存起來`;
+          : `${j.step}（${Math.round(j.progress * 100)}%）　轉換這個 KEY 需要一點時間；設成預設 KEY 就會一直留著`;
       });
     }
     if (req !== S.audioReq) return;
@@ -1840,7 +1840,7 @@ async function loadAudio() {
     if (!S.song || S.song.id !== id || req !== S.audioReq) return;
     S.bufs = { lead: stems[0], back: stems[1], inst: stems[2] };
     S.dur = S.song.duration || stems[2].duration * S.speed;
-    S.guide = await renderGuide();
+    S.guide = renderGuide();
     $("#seek").max = String(S.dur);
     busy.hidden = true;
   } catch (e) {
@@ -1856,26 +1856,29 @@ async function loadAudio() {
 }
 
 /* 旋律導引音：依音符合成，跟著 KEY 與速度 */
-async function renderGuide() {
+let GUIDE_WAVE = null;
+function renderGuide() {
   if (!S.notes.length) return null;
-  const sr = 22050;
-  const len = Math.ceil((S.dur / S.speed + 1) * sr);
-  const oc = new OfflineAudioContext(1, len, sr);
-  const out = oc.createGain(); out.gain.value = 0.5; out.connect(oc.destination);
+  // 2.4.4：直接算出波形，不再替每個音符各開一個振盪器（以前開一首歌大半時間在等這個）
+  const sr = 22050, W = 4096;
+  if (!GUIDE_WAVE) {   // 三角波的一個週期（只留前幾個泛音，不會有雜音）
+    GUIDE_WAVE = new Float32Array(W);
+    for (let i = 0; i < W; i++) for (let k = 0; k < 5; k++) {
+      const h = 2 * k + 1; GUIDE_WAVE[i] += 8 / (Math.PI * Math.PI) * (k % 2 ? -1 : 1) / (h * h) * Math.sin(2 * Math.PI * h * i / W);
+    }
+  }
+  const buf = ac().createBuffer(1, Math.ceil((S.dur / S.speed + 1) * sr), sr), out = buf.getChannelData(0);
   for (const n of S.notes) {
     const s = n.s / S.speed, e = n.e / S.speed;
     if (e - s < 0.06) continue;
-    const o = oc.createOscillator();
-    o.type = "triangle";
-    o.frequency.value = 440 * Math.pow(2, (n.m + S.key - 69) / 12);
-    const g = oc.createGain();
-    g.gain.setValueAtTime(0, s);
-    g.gain.linearRampToValueAtTime(0.35, s + 0.02);
-    g.gain.setValueAtTime(0.35, Math.max(s + 0.03, e - 0.04));
-    g.gain.linearRampToValueAtTime(0, e);
-    o.connect(g).connect(out); o.start(s); o.stop(e + 0.01);
+    const a = Math.max(0, Math.round(s * sr)), len = Math.round((e - s) * sr), b = Math.min(out.length, a + len);
+    const step = 440 * Math.pow(2, (n.m + S.key - 69) / 12) / sr * W, up = 0.02 * sr, down = 0.04 * sr;
+    for (let i = a, ph = 0; i < b; i++, ph += step) {
+      const p = i - a, env = Math.min(1, p / up, (len - p) / down);
+      out[i] += 0.175 * env * GUIDE_WAVE[ph & (W - 1)];
+    }
   }
-  return oc.startRendering();
+  return buf;
 }
 
 /* ------------------------------------------------------------ 播放 */
@@ -1953,10 +1956,23 @@ function songNormDb() {
   const key = ["lead", "back", "inst"].map(k => ((S.vol[k] ?? 1) >= 0.5 && !(k === "lead" && S.leadPrivate) ? "1" : "0")).join("");
   const lufs = (m.combo_lufs || {})[key];
   if (lufs == null || m.norm_target == null) return m.norm_gain_db || 0;
-  const [lo, hi] = m.norm_range || [-15, 12];
+  const [lo, hi] = m.norm_range || [-15, 24];
   return Math.min(hi, Math.max(lo, m.norm_target - lufs));
 }
 function normGain() { return S.normVol && S.song ? songNormDb() : 0; }
+/* 2.4.5：這首的分軌改過、響度正在重算：算好就換成新的音量（通常在按播放前就好了） */
+async function waitLoudness(id) {
+  for (let i = 0; i < 30; i++) {
+    await new Promise(r => setTimeout(r, 700));
+    if (!S.song || S.song.id !== id) return;
+    try {
+      const r = await api(`/api/songs/${id}/loudness`);
+      if (r.busy) continue;
+      if (S.song && S.song.id === id && r.combo_lufs) { S.song.combo_lufs = r.combo_lufs; syncNormUi(); }
+    } catch {}
+    return;
+  }
+}
 function syncNormUi() {
   $("#norm-vol").checked = S.normVol;
   const db = songNormDb();
@@ -2366,22 +2382,27 @@ function setLines(text) {
   // 沒有逐字時間的句子先自動分配（只用於顯示，不寫回歌詞，除非使用者調整或按「自動分配」）
   S.lines.forEach((l, i) => { if (!l.chars) autoChars(l, i); });
   S.dirty = true;
-  renderTiming();
+  syncFirstLine();
   requestFuri();
 }
 /* 把畫面上的歌詞（含逐字時間）寫回文字框；沒有時間的句子保留在最後 */
-function commitLines(save) {
+function commitLines(save, aligned) {
   const untimed = parseLrc($("#lrc").value).filter(l => l.t == null);
   S.lines.sort((a, b) => a.t - b.t);
   $("#lrc").value = toLrc(S.lines.concat(untimed));
-  renderTiming(); S.dirty = true;
-  if (save) saveLyricsSoon();
+  syncFirstLine(); S.dirty = true;
+  if (save) saveLyricsSoon(aligned);
 }
 let saveTimer = null;
-function saveLyricsSoon() {
+function saveLyricsSoon(aligned) {
   clearTimeout(saveTimer);
+  const id = S.song.id, lrc = $("#lrc").value;   // 先記下是哪一首：0.7 秒內換歌時不會存到別首
   saveTimer = setTimeout(async () => {
-    try { await api(`/api/songs/${S.song.id}/lyrics`, { method: "PUT", json: { lrc: $("#lrc").value } }); reloadLyrState().catch(() => {}); toast("歌詞已儲存", 1500); }
+    try {
+      await api(`/api/songs/${id}/lyrics`, { method: "PUT", json: { lrc, aligned: !!aligned } });
+      if (S.song && S.song.id === id) reloadLyrState().catch(() => {});
+      toast("歌詞已儲存", 1500);
+    }
     catch (e) { toast(e.message); }
   }, 700);
 }
@@ -2460,7 +2481,6 @@ $("#lrc-find").addEventListener("keydown", e => { if (e.key === "Enter") { e.pre
 $("#lrc-find").addEventListener("input", () => { findAt = -1; findLrc(1); });
 $("#lrc-find-next").onclick = () => findLrc(1);
 $("#lrc-find-prev").onclick = () => findLrc(-1);
-$("#timing-box").addEventListener("toggle", () => { if ($("#timing-box").open) renderTiming(); });
 $("#lrc-save").onclick = async () => {
   try { await api(`/api/songs/${S.song.id}/lyrics`, { method: "PUT", json: { lrc: $("#lrc").value } }); reloadLyrState().catch(() => {}); toast("歌詞已儲存"); }
   catch (e) { toast(e.message); }
@@ -2481,14 +2501,27 @@ function applyLyrState(lyr) {
   $("#use-online").hidden = !lyr.online || lyr.source === "online";
   $("#lyr-warn").hidden = !(lyr.unreliable && empty);
   $("#lyr-warn-why").textContent = (lyr.reasons || []).length ? `原因：${lyr.reasons.join("、")}。建議用線上歌詞或匯入歌詞檔。` : "";
+  syncAlignDone(lyr, empty);
   const rec = lyr.recognized !== false;   // 1.6.5：匯入時沒有自動辨識的歌
   $("#lyr-warn-title").textContent = rec ? "自動辨識的歌詞不夠準確，已先留白" : "還沒有歌詞（線上沒有找到相符的版本，或還在背景搜尋）";
   $("#lyr-warn-show").hidden = !rec || !lyr.auto;
-  $("#lyr-lang").value = lyr.song_language == null ? "__cfg" : lyr.song_language;
   requestFuri();
   $("#cand-hint").textContent = lyr.unreliable || !lyr.auto
     ? (rec ? "辨識結果不可靠，依歌名和歌曲長度排序；選有「時間軸」的版本最省事。" : "依歌名和歌曲長度排序；選有「時間軸」的版本最省事。")
     : "相似度是和自動辨識結果比對的程度，越高越可能是同一首歌、同一個版本。";
+}
+/* 2.4.5：這首已經自動對齊過就在「貼上正確歌詞」那塊提醒，不用再對一次 */
+function syncAlignDone(lyr, empty) {
+  const el = $("#align-done");
+  const done = !empty && (lyr.source === "claude" || lyr.source === "aligned" || (lyr.source === "manual" && lyr.align_method));
+  el.hidden = !done;
+  if (!done) return;
+  const how = lyr.source === "claude" || String(lyr.align_method || "").startsWith("claude") ? "Claude 對齊" : "本機對齊";
+  const d = lyr.aligned_at ? new Date(lyr.aligned_at * 1000) : null;
+  const when = d ? `（${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}）` : "";
+  const edited = lyr.source !== "manual" ? "" : d ? "，之後手動調整過" : "";   // 舊的對齊紀錄分不出有沒有手動改過
+  $("#align-done-text").textContent = `這首已經用「${how}」對齊過${when}${edited}`;
+  $("#align-done-hint").textContent = lyr.source === "manual" ? "再對齊一次會蓋掉手動調整的時間" : "不用再對齊，除非要換歌詞";
 }
 async function reloadLyrState() {
   const lyr = await api(`/api/songs/${S.song.id}/lyrics`);
@@ -2512,12 +2545,6 @@ $("#lyr-warn-search").onclick = () => {
   $("#ls-box").scrollIntoView({ behavior: "smooth", block: "center" });
   searchLyrics("");
 };
-$("#lyr-lang").onchange = async e => {
-  const v = e.target.value;
-  S.lyrLangUser = v === "__cfg" ? null : v; if (S.lyrLangUser) S.lyrLang = S.lyrLangUser; requestFuri();
-  try { await api(`/api/songs/${S.song.id}`, { method: "PATCH", json: { lyrics_language: v === "__cfg" ? null : v } }); toast("已設定這首歌的辨識語言，按「重新辨識歌詞」套用", 2500); }
-  catch (err) { toast(err.message); }
-};
 async function setVocalMode(id, group) {
   await api(`/api/songs/${id}/process`, { json: { steps: ["pitch", "lyrics"], vocal_mode: group ? "all" : "lead" } });
   toast(group ? "已設為合唱模式，正在用主唱＋合音重新分析旋律、重新辨識歌詞（不用重新分軌，很快）。目前用的線上或匯入歌詞不會被覆蓋"
@@ -2531,25 +2558,6 @@ async function reprocessMax(id) {
     ? "已加入處理佇列。沒有顯示卡加速，最高品質分離一首可能要十幾分鐘"
     : "已加入處理佇列：最高品質分離人聲 → 重新分析旋律 → 重新辨識歌詞。目前用的線上或匯入歌詞不會被覆蓋", 6000);
 }
-function syncGroupBtn() {
-  const on = S.song && S.song.vocal_mode === "all";
-  $("#lyr-group").textContent = on ? "改回只用主唱分析" : "合唱模式（多人輪流唱）";
-  $("#lyr-group").classList.toggle("on", !!on);
-}
-$("#lyr-group").onclick = async () => {
-  if (!S.song) return;
-  const group = S.song.vocal_mode !== "all";
-  try { await setVocalMode(S.song.id, group); S.song.vocal_mode = group ? "all" : null; syncGroupBtn(); pollJobs(); }
-  catch (e) { toast(e.message); }
-};
-$("#lyr-redo-max").onclick = async () => {
-  try { await reprocessMax(S.song.id); pollJobs(); } catch (e) { toast(e.message); }
-};
-$("#lyr-redo").onclick = async () => {
-  try { await api(`/api/songs/${S.song.id}/process`, { json: { steps: ["lyrics"] } }); toast("已加入處理佇列，完成後重新開啟這首歌"); pollJobs(); }
-  catch (e) { toast(e.message); }
-};
-
 /* 匯入歌詞檔（LRC／SRT／TXT），自動判斷 UTF-8、Big5、GBK 編碼 */
 $("#lrc-import").onclick = () => { if (!S.song) return; $("#lrc-file").value = ""; $("#lrc-file").click(); };
 $("#lrc-file").onchange = async e => {
@@ -2936,11 +2944,6 @@ $("#lyr-edit").onclick = () => {
 };
 syncLyrButtons();
 
-/* 逐句調整開始時間 */
-function parseTimeInput(v) {
-  const m = String(v).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
-  return m ? (+(m[1] || 0)) * 60 + +m[2] : null;
-}
 /* 歌詞順序一律視為正確，調整時間絕不改變順序。
    對準／調整的那一句以「現在的時間」為準；前面的句子如果因此排到它後面（例如前面錯太多、時間太晚），
    就往前推到它之前，後面的句子排到它前面時往後推，每句至少間隔 0.1 秒 */
@@ -2992,7 +2995,7 @@ function shiftLine(l, nt) {
   moveLineTo(l, nt);
   const moved = keepOrder(i, d);
   if (moved) toast(`為了維持歌詞順序，${moved} 句相鄰的歌詞也一起移動了`, 2500);
-  setLineEnds(); commitLines(false); $("#timing-box").dataset.dirty = "1";
+  setLineEnds(); commitLines(false);
 }
 /* 第一句開始時間：整份歌詞一起平移（1.3.1） */
 function shiftAllLyrics(firstT) {
@@ -3056,38 +3059,6 @@ $("#fl-time").addEventListener("change", e => {
 });
 $("#fl-time").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
 
-function renderTiming() {
-  syncFirstLine();
-  const box = $("#timing");
-  if (!box || $("#timing-box").open === false && box.childElementCount) { /* 收合時不必重繪 */ }
-  box.innerHTML = "";
-  if (!S.lines.length) { box.innerHTML = `<span class="hint">還沒有含時間的歌詞。</span>`; return; }
-  S.lines.forEach((l, i) => {
-    const row = document.createElement("div");
-    row.className = "trow"; row.dataset.i = i;
-    row.innerHTML = `<input type="text" aria-label="開始時間"><span class="btns">
-      <button data-a="play" title="從這句前 1 秒播放">▶</button>
-      <button data-a="now" title="把這句的開始對準目前播放位置">對準</button>
-      <button data-a="m" title="提早 0.1 秒">−</button><button data-a="p" title="延後 0.1 秒">＋</button></span><span class="tx"></span>`;
-    const inp = $("input", row); inp.value = lrcTime(l.t);
-    $(".tx", row).textContent = l.text;
-    inp.onchange = () => { const v = parseTimeInput(inp.value); if (v == null) { inp.value = lrcTime(l.t); return toast("時間格式是 分:秒，例如 01:23.45"); } shiftLine(l, v); };
-    row.onclick = ev => {
-      const a = ev.target.dataset?.a; if (!a) return;
-      if (a === "play") { seek(Math.max(0, l.t - 1)); if (!S.playing) play(); }
-      if (a === "now") shiftLine(l, cur() - 0.08 * S.speed);
-      if (a === "m") shiftLine(l, l.t - 0.1);
-      if (a === "p") shiftLine(l, l.t + 0.1);
-    };
-    box.appendChild(row);
-  });
-}
-function highlightTiming(t) {
-  const box = $("#timing"); if (!box || !$("#timing-box").open) return;
-  let k = -1; for (let i = 0; i < S.lines.length; i++) if (S.lines[i].t <= t + 0.05) k = i;
-  if (box._cur === k) return; box._cur = k;
-  $$(".trow", box).forEach(r => r.classList.toggle("cur", +r.dataset.i === k));
-}
 $("#lyr-dist").onclick = () => {
   if (!S.lines.length) return toast("先要有含時間的歌詞");
   S.lines.forEach((l, i) => { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = false; });
@@ -3124,8 +3095,7 @@ async function applyCandidate(it) {
     $("#cand-box").hidden = true;
     reloadLyrState().catch(() => {});
     $("#ref-lyrics").value = (it.plain || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean).join("\n");
-    toast(`已套用「${it.track}」，${r.how}。時間不準可以用「逐句調整」或 Claude 對齊`, 5000);
-    $("#timing-box").open = true;
+    toast(`已套用「${it.track}」，${r.how}。時間不準可以按上面的「本機對齊」`, 5000);
   } catch (e) { toast(e.message); }
 }
 async function checkCandidates(id) {
@@ -3192,7 +3162,7 @@ function afterAlign(lrc, msg) {
   S.lines.forEach((l, i) => {   // 有逐字時間就用；沒有的句子才依旋律分配
     if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) autoChars(l, i);
   });
-  setLineEnds(); commitLines(true);
+  setLineEnds(); commitLines(true, true);
   $("#align-state").textContent = msg;   // 顯示方式維持使用者原本的設定（不再自動改成「歌詞在旋律上」）
   rollNotice("自動對齊完成");
 }
@@ -4247,71 +4217,6 @@ function updateLyrics(t) {
   }
 }
 
-/* 1.6.5：逐句調整的獨立視窗。歌詞和播放時間經由伺服器送給 /timing，那邊按的按鈕變成指令送回來 */
-const TP = { owner: null, seq: -1, polling: false, lines: "", sent: null, last: 0, busy: false };
-async function openTimingPopup() {
-  if (!S.song) return;
-  TP.owner ||= Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, "x").padEnd(6, "x");
-  TP.lines = ""; TP.sent = null;
-  if (!TP.polling) tpPoll();
-  // 桌面版：用練唱台自己的視窗開；瀏覽器（直播分享用視窗等）：開一個小視窗
-  let ok = false;
-  try { if (window.pywebview?.api?.open_timing) ok = await window.pywebview.api.open_timing(TP.owner); } catch (e) { console.error(e); }
-  if (!ok) {
-    const w = window.open(`/timing?owner=${TP.owner}`, "liantai-timing", "popup=yes,width=560,height=860");
-    if (!w) return toast("視窗被瀏覽器擋下來了，請允許這個網站開啟彈出式視窗");
-    try { w.focus(); } catch {}
-  }
-  toast("已開啟逐句調整視窗，可以拉到旁邊、調整大小", 3500);
-}
-$("#timing-pop").onclick = openTimingPopup;
-async function tpPoll() {
-  TP.polling = true;
-  let idle = 0;
-  while (TP.owner) {
-    try {
-      const r = await fetch(`/api/timing/cmds?owner=${TP.owner}&after=${TP.seq}`).then(x => x.json());
-      TP.seq = r.seq;
-      for (const c of r.cmds) { try { tpApply(c); } catch (e) { console.error(e); } }
-      if (r.alive || r.cmds.length) idle = 0; else if (++idle > 4) break;   // 視窗關掉約一分鐘後停止
-    } catch { await new Promise(res => setTimeout(res, 2000)); }
-  }
-  TP.polling = false;
-}
-function tpNow(c) {   // 按下按鈕那一刻的播放位置（扣掉傳送的時間）
-  const lag = S.playing ? Math.max(0, (Date.now() - (c.at || Date.now())) / 1000) * S.speed : 0;
-  return Math.max(0, cur() - lag - 0.08 * S.speed);
-}
-function tpApply(c) {
-  if (c.a === "toggle") return S.playing || S.wantPlay ? pause() : play();
-  if (c.a === "seekrel") return seek(cur() + (+c.d || 0));
-  const l = S.lines[c.i];
-  if (!l || l.text !== c.text) { TP.lines = ""; return toast("歌詞剛剛有變動，調整視窗已更新，請再按一次"); }
-  if (c.a === "play") { seek(Math.max(0, l.t - 1)); if (!S.playing) play(); return; }
-  if (c.a === "now") c.from ? shiftFrom(c.i, tpNow(c)) : shiftLine(l, tpNow(c));
-  else if (c.a === "nudge") c.from ? shiftFrom(c.i, l.t + (+c.d || 0)) : shiftLine(l, l.t + (+c.d || 0));
-  else return;
-  saveLyricsSoon();   // 在獨立視窗調整的自動儲存
-  setTimeout(tpSync, 30);   // 馬上把新的時間送回調整視窗
-}
-setInterval(tpSync, 500);   // 練唱視窗被蓋住、畫面暫停更新時也持續同步
-function tpSync() {
-  if (!TP.owner || TP.busy) return;
-  const now = performance.now();
-  const body = { owner: TP.owner };
-  const active = !$("#view-practice").hidden && S.song;
-  const lines = active ? JSON.stringify(S.lines.map(l => [l.t, l.text])) : "[]";
-  if (lines !== TP.lines) { body.lines = JSON.parse(lines); body.title = active ? (S.song.title || "") : ""; TP.lines = lines; }
-  const t = active ? cur() : 0, playing = !!(active && S.playing), rate = S.speed || 1;
-  const p = TP.sent;
-  const drift = p ? Math.abs(t - (p.t + (p.playing ? (Date.now() - p.at) / 1000 * p.rate : 0))) : 1;
-  if (!body.lines && p && p.playing === playing && p.rate === rate && drift < 0.15 && now - TP.last < 5000) return;
-  Object.assign(body, { t, playing, rate, at: Date.now() });
-  TP.sent = { t, playing, rate, at: body.at }; TP.last = now; TP.busy = true;
-  fetch("/api/timing/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-    .catch(() => { TP.lines = ""; }).finally(() => { TP.busy = false; });
-}
-
 /* 1.4.3：直播歌詞（/overlay）同步。把目前的歌、歌詞和播放時間送給本機伺服器，直播畫面再來讀 */
 const OV = { last: 0, sent: null, lines: "", busy: false };
 function overlaySync() {
@@ -4373,13 +4278,12 @@ function frame() {
   setlistTick(S.playing ? cur() : 0);
   if (S.playing) queuePrefetch(cur());
   overlaySync();
-  tpSync();
   dragFollow();
   if (S.dirty && !$("#view-practice").hidden) {
     S.dirty = false;
     const t = cur();
     if (S.showMel) draw();
-    updateLyrics(t); highlightTiming(t); updateCountdown(t);
+    updateLyrics(t); updateCountdown(t);
     const tt = `${fmt(t)} / ${fmt(S.dur || 0, 0)}`;
     if (tt !== lastTimeText) { $("#time").textContent = tt; lastTimeText = tt; }
     if (document.activeElement !== $("#seek")) $("#seek").value = String(t);

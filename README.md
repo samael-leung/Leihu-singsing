@@ -1,6 +1,6 @@
 # 雷虎練唱台 macOS
 
-原始上游 [LeihuTW/Leihu-singsing](https://github.com/LeihuTW/Leihu-singsing) **2.4.3**（`dfa9eeb`）的 macOS 移植版，分支 **`macos-upstream`**，支援 **Apple Silicon arm64 與 Intel x86_64**。現有 Windows 整合分支保留。
+原始上游 [LeihuTW/Leihu-singsing](https://github.com/LeihuTW/Leihu-singsing) **2.4.5**（`c765e19`）的 macOS 移植版，分支 **`macos-upstream`**，支援 **Apple Silicon arm64 與 Intel x86_64**。現有 Windows 整合分支保留。
 
 ## 發佈狀態：未完成 Apple 簽署與公證
 

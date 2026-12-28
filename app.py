@@ -25,7 +25,7 @@ import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import macos_runtime as MR
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.4.3"
+VERSION = "2.4.5"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -60,7 +60,7 @@ def index():
 class _QuietPolls(logging.Filter):
     """畫面每 1～5 秒會來問一次狀態，這些成功的例行請求不寫進 logs/app.log（不然一個月就幾十 MB，
     也蓋掉真正有用的訊息）。失敗的照樣記。"""
-    QUIET = ('"GET /api/status', '"GET /api/overlay', '"GET /api/hotkeys/', '"GET /static/', '"GET /api/mac/hotkeys/poll')
+    QUIET = ('"GET /api/status', '"GET /api/overlay', '"POST /api/overlay', '"GET /api/hotkeys/', '"GET /static/', '"GET /api/mac/hotkeys/poll')
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
@@ -71,6 +71,12 @@ logging.getLogger("werkzeug").addFilter(_QuietPolls())
 
 
 # ---------------------------------------------------------------- 狀態與設定
+
+@app.get("/api/ping")
+def ping():
+    """桌面視窗用來確認伺服器已經起來（不做任何事，馬上回）。"""
+    return jsonify(ok=True)
+
 
 @app.get("/api/status")
 def status():
@@ -656,6 +662,34 @@ def job_top(jid):
     return jsonify(ok=True)
 
 
+_LOUD_BUSY: set = set()
+
+
+def _refresh_loudness(sid: str) -> bool:
+    """分軌改寫過、響度還是舊的：在背景重算。回傳是不是正在重算。"""
+    d = P.song_dir(sid)
+    if sid in _LOUD_BUSY:
+        return True
+    if P.read_meta(d).get("combo_lufs_sig") == P._stems_sig(d):
+        return False
+    _LOUD_BUSY.add(sid)
+
+    def run():
+        try:
+            P.measure_stem_loudness(d)
+        finally:
+            _LOUD_BUSY.discard(sid)
+    threading.Thread(target=run, daemon=True, name="loudness-refresh").start()
+    return True
+
+
+@app.get("/api/songs/<sid>/loudness")
+def song_loudness(sid):
+    """開歌時響度正在重算（loudness_stale）：畫面用這個問算好了沒，好了就換成新的音量。"""
+    d = P.song_dir(sid)
+    return jsonify(busy=sid in _LOUD_BUSY, combo_lufs=P.read_meta(d).get("combo_lufs"))
+
+
 @app.get("/api/songs/<sid>")
 def song(sid):
     d = P.song_dir(sid)
@@ -670,7 +704,10 @@ def song(sid):
     if meta.get("lufs") is None and meta.get("steps", {}).get("import"):
         meta = P.measure_loudness(d)   # 舊歌曲第一次開啟時補量響度（約 1 秒）
     if meta.get("steps", {}).get("separate"):
-        meta = P.measure_stem_loudness(d)   # 各音軌組合的響度（只算一次，分軌重新處理後重算）
+        if not meta.get("combo_lufs"):
+            meta = P.measure_stem_loudness(d)   # 各音軌組合的響度（只算一次）
+        else:
+            meta["loudness_stale"] = _refresh_loudness(sid)   # 分軌後來變過：先用原本的數字開歌，在背景重算，不讓使用者等
     meta["norm_gain_db"] = P.norm_gain_db(meta)
     meta["norm_target"] = P.TARGET_LUFS
     meta["norm_range"] = [P.NORM_MIN_DB, P.NORM_MAX_DB]
@@ -827,6 +864,7 @@ def get_lyrics(sid):
                    recognized=meta.get("lyrics_recognized") is not False or (d / "lyrics_auto.lrc").exists(),
                    reasons=(meta.get("lyrics_quality") or {}).get("reasons", []),
                    language=meta.get("language"), song_language=meta.get("lyrics_language"),
+                   align_method=meta.get("align_method"), aligned_at=meta.get("aligned_at"),
                    kana_fix=meta.get("kana_fix") or {}, kana_at=meta.get("kana_at") or {})
 
 
@@ -901,14 +939,19 @@ def use_lyrics(sid):
 @app.put("/api/songs/<sid>/lyrics")
 def put_lyrics(sid):
     d = P.song_dir(sid)
-    lrc = (request.get_json(force=True) or {}).get("lrc", "")
+    body = request.get_json(force=True) or {}
+    lrc = body.get("lrc", "")
     P.atomic_write_text(d / "lyrics.lrc", lrc)
     with P._META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
         meta = P.read_meta(d)
         meta["steps"]["lyrics"] = bool(lrc.strip())
         if meta.get("lyrics_source") == "online" and lrc.strip():
             P.atomic_write_text(d / "lyrics_online.lrc", lrc)   # 調整線上歌詞的時間：存回線上歌詞那一份
-        else:
+        elif not (body.get("aligned") and meta.get("lyrics_source") in ("aligned", "claude")):
+            # aligned＝自動對齊完成後畫面自己存的那一次，不算手動改過
+            if meta.get("lyrics_source") not in ("aligned", "claude", "manual") or not lrc.strip():
+                meta.pop("align_method", None)   # 換過別的歌詞：以前的對齊紀錄不算數
+                meta.pop("aligned_at", None)
             meta["lyrics_source"] = "manual"
         if lrc.strip():
             meta["notes"] = [x for x in meta.get("notes", []) if "歌詞辨識沒有完成" not in x]
@@ -929,10 +972,20 @@ def _key_speed():
     return key, round(speed, 2)
 
 
+_VARIANT_USED: dict[str, float] = {}   # 歌曲編號 → 最近一次用到移調／變速版本的時間（清理時不刪正在用的）
+
+
+def _no_store(resp):
+    """音檔本來就在這台電腦上：不要讓內建瀏覽器再存一份到自己的快取（每開一首歌會多寫幾十 MB）。"""
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.post("/api/songs/<sid>/variant")
 def variant(sid):
     d = P.song_dir(sid)
     key, speed = _key_speed()
+    _VARIANT_USED[sid] = time.time()
     if P.variant_ready(d, key, speed):
         return jsonify(ready=True)
     label = f"{key}:{speed}"
@@ -975,7 +1028,8 @@ def audio(sid, stem):
     p = P.stem_path(base, stem)
     if not p.exists():
         abort(404)
-    return send_file(p, mimetype="audio/flac" if p.suffix == ".flac" else "audio/wav", conditional=True, max_age=0)
+    _VARIANT_USED[sid] = time.time()
+    return _no_store(send_file(p, mimetype="audio/flac" if p.suffix == ".flac" else "audio/wav", conditional=True, max_age=0))
 
 
 @app.get("/api/debug/stacks")
@@ -1179,6 +1233,7 @@ def _need_variant(d, sid, tid):
     """匯出要用錄音當時的 KEY／速度版本；還沒有就先排隊產生。"""
     info = SH.load_take(d, tid)
     key, speed = SH.variant_needed(d, info)
+    _VARIANT_USED[sid] = time.time()
     if P.variant_ready(d, key, speed):
         return None
     label = f"{key}:{speed}"
@@ -1224,7 +1279,7 @@ def take_vocal(sid, tid, tag):
     p = d / "takes" / f"{tid}.vocal_{tag}.wav"
     if not all(c.isalnum() or c == "_" for c in tag) or not p.exists():
         abort(404)
-    return send_file(p, mimetype="audio/wav", max_age=0)
+    return _no_store(send_file(p, mimetype="audio/wav", max_age=0))
 
 
 @app.post("/api/songs/<sid>/takes/delete")
@@ -1257,7 +1312,7 @@ def take_preview_file(sid, tid):
     p = d / "takes" / f"{tid}.preview.wav"
     if not p.exists():
         abort(404)
-    return send_file(p, mimetype="audio/wav", max_age=0)
+    return _no_store(send_file(p, mimetype="audio/wav", max_age=0))
 
 
 @app.post("/api/songs/<sid>/takes/<tid>/export")
@@ -1425,7 +1480,7 @@ def claude_align(sid):
     lrc = P.lines_to_lrc(out)
     P.atomic_write_text(d / "lyrics.lrc", lrc)
     steps = dict(P.read_meta(d).get("steps") or {}, lyrics=True)
-    P.update_meta(d, steps=steps, lyrics_source="claude", align_ratio=round(ratio, 2), align_method=method)   # Claude 回應要等一陣子，不能整段鎖住
+    P.update_meta(d, steps=steps, lyrics_source="claude", align_ratio=round(ratio, 2), align_method=method, aligned_at=time.time())   # Claude 回應要等一陣子，不能整段鎖住
     note = (data.get("notes") or "").strip()
     if unsung:
         note = (f"第 {'、'.join(map(str, unsung))} 句這個版本好像沒有唱，可以考慮刪掉。" + (" " + note if note else "")).strip()
@@ -1437,7 +1492,11 @@ def align_check(sid):
     """2.5.0：強制對齊後沒把握的句子（逐字微調視窗標出來）。"""
     f = P.song_dir(sid) / P.CHECK_FILE
     try:
-        return jsonify(json.loads(f.read_text("utf-8")) if f.exists() else {"lines": [], "texts": []})
+        data = json.loads(f.read_text("utf-8")) if f.exists() else {"lines": [], "texts": []}
+        if data.get("v", 1) < 2 and data.get("lines"):
+            import mms_align as M   # 2.4.3 對的歌（標準比較嚴）：用 2.4.4 的標準重新篩一次
+            data["lines"] = [c for c in data["lines"] if M.still_flagged(c.get("reasons"))]
+        return jsonify(data)
     except Exception:
         return jsonify({"lines": [], "texts": []})
 
@@ -1463,21 +1522,19 @@ def set_back_ranges(sid):
     rs = [[round(float(a), 2), round(float(b), 2)] for a, b in rs if float(b) > float(a)]
     P.update_meta(d, back_ranges=rs)
 
-    def run(report):
-        report("把指定的段落搬到合音", 0.1)
-        if P.apply_back_ranges(d):
-            for old in [*d.glob("v_*"), *d.glob("v2_*")]:
-                shutil.rmtree(old, ignore_errors=True)   # 移調、變速的舊版本要重做
-            P.step_pitch(d, P.load_config(), report)
-    jid = jobs.submit("process", sid, run, label="pitch")
+    jid = jobs.submit("process", sid, P.back_ranges_job(sid, after=prerender_key), label="pitch")
     return jsonify(job=jid, ranges=rs)
 
 
 @app.post("/api/songs/<sid>/align/local")
 def local_align(sid):
     """2.4.2：本機對齊（不用 Claude、不花錢）。舊歌第一次要重新聽一次取得逐字時間，所以排進處理佇列。"""
-    lines = _ref_lines(request.get_json(force=True))
-    P.song_dir(sid)
+    body = request.get_json(force=True)
+    lines = _ref_lines(body)
+    d = P.song_dir(sid)
+    if body.get("dry"):   # 只算不存：檢查對齊品質用
+        out, check = P.mms_align_lines(d, lines)
+        return jsonify(lines=out, check=check, hints=P.align_hints(d, lines))
     jid = jobs.submit("process", sid, P.local_align_job(sid, lines), label="align")
     return jsonify(job=jid)
 
@@ -2139,75 +2196,6 @@ def open_app():
     return jsonify(ok=True, app=bool(exe))
 
 
-# ---------------------------------------------------------------- 逐句調整的獨立視窗（1.6.5）
-# 獨立視窗（/timing）和練唱畫面可能在不同的程式裡（桌面版視窗、Edge 視窗），所以透過伺服器轉送：
-# 練唱畫面把歌詞與播放時間送上來，獨立視窗用長輪詢讀；獨立視窗按的按鈕變成指令，練唱畫面用長輪詢收。
-# owner 是練唱畫面開視窗時產生的代號，指令只送給開它的那個畫面。
-TIMING: dict = {"state": {}, "sseq": 0, "cmds": [], "cseq": 0, "seen": {}}
-_TCOND = threading.Condition()
-
-
-@app.post("/api/timing/state")
-def timing_state_put():
-    body = request.get_json(force=True) or {}
-    owner = str(body.pop("owner", ""))[:20]
-    if not owner:
-        raise P.UserError("缺少 owner")
-    with _TCOND:
-        for o in [o for o, t in TIMING["seen"].items() if time.time() - t > 3600 and o != owner]:   # 很久沒開的調整視窗
-            TIMING["seen"].pop(o, None); TIMING["state"].pop(o, None)
-        st = TIMING["state"].setdefault(owner, {})
-        st.update(body)
-        TIMING["sseq"] += 1
-        st["seq"] = TIMING["sseq"]
-        _TCOND.notify_all()
-    return jsonify(ok=True)
-
-
-@app.get("/api/timing/state")
-def timing_state_get():
-    owner = request.args.get("owner", "")[:20]
-    after = int(request.args.get("after", 0) or 0)
-    with _TCOND:
-        TIMING["seen"][owner] = time.time()
-        _TCOND.wait_for(lambda: TIMING["state"].get(owner, {}).get("seq", 0) > after, timeout=15)
-        st = dict(TIMING["state"].get(owner, {}))
-    return jsonify(st)
-
-
-@app.post("/api/timing/cmd")
-def timing_cmd_put():
-    body = request.get_json(force=True) or {}
-    owner = str(body.get("owner", ""))[:20]
-    with _TCOND:
-        TIMING["seen"][owner] = time.time()
-        TIMING["cseq"] += 1
-        TIMING["cmds"] = TIMING["cmds"][-200:] + [{"seq": TIMING["cseq"], "owner": owner, "cmd": body.get("cmd") or {}}]
-        _TCOND.notify_all()
-    return jsonify(ok=True)
-
-
-@app.get("/api/timing/cmds")
-def timing_cmds_get():
-    owner = request.args.get("owner", "")[:20]
-    after = int(request.args.get("after", -1) or 0)
-
-    def mine():
-        return [c for c in TIMING["cmds"] if c["owner"] == owner and c["seq"] > after]
-    with _TCOND:
-        if after < 0:   # 第一次：從現在開始收
-            return jsonify(seq=TIMING["cseq"], cmds=[], alive=False)
-        _TCOND.wait_for(lambda: bool(mine()), timeout=20)
-        out = mine()
-        alive = time.time() - TIMING["seen"].get(owner, 0) < 40
-        return jsonify(seq=max([after] + [c["seq"] for c in out]), cmds=[c["cmd"] for c in out], alive=alive)
-
-
-@app.get("/timing")
-def timing_page():
-    return send_from_directory(P.ROOT / "static", "timing.html", max_age=0)
-
-
 @app.post("/api/open-url")
 def open_url():
     """用系統預設瀏覽器開啟開發者頁面（只允許固定的幾個網址）。"""
@@ -2410,12 +2398,25 @@ def lead_fix_sweep() -> None:
         time.sleep(300)
 
 
+_LEAD_TRIED: set = set()   # 這次開程式已經檢查過的（歌, 歌詞時間）：失敗的不要每 5 分鐘重讀一次音檔
+
+
 def _lead_fix_scan() -> None:
     try:
         with _SETLIST_LOCK:
             sl = {i.get("id") for i in _setlist_read()["items"]}
         songs = sorted(P.list_songs(), key=lambda m: (-P.usage_score(m, sl), -(m.get("created") or 0)))
         for s in songs:
+            # 2.4.4：指定為合音的段落（例如男聲 RAP）以前可能被下面的檢查搬回主唱：重新套用一次
+            if s.get("back_ranges") and s.get("back_ranges_v") != P.BACK_RANGES_V and s.get("steps", {}).get("separate") \
+                    and ("ranges", s["id"]) not in _LEAD_TRIED:
+                while P.live_status()["hold"] or P.STORAGE.get("moving"):
+                    time.sleep(30)
+                if any(j.get("song") == s["id"] and j["status"] in ("queued", "running") for j in jobs.active()):
+                    continue
+                _LEAD_TRIED.add(("ranges", s["id"]))
+                jobs.submit("process", s["id"], P.back_ranges_job(s["id"], after=prerender_key), label="leadfix")
+                continue
             # 2.3.7：以前只留「可以開合唱模式」提醒的歌，直接改用合唱模式重新分析旋律（背景、直播中暫停）
             if (s.get("split_suspect") or 0) >= 3 and s.get("vocal_mode") != "all" and not s.get("vocal_mode_user") \
                     and s.get("steps", {}).get("pitch") and not P.lead_fix_needed(s):
@@ -2434,21 +2435,25 @@ def _lead_fix_scan() -> None:
             if any(jobs.find("process", sid, lb) for lb in ("upgrade", "max", "fine", "all", "youtube", "leadfix", "resume")):
                 continue
             d = P.song_dir(sid)
-            if (s.get("lead_fix") or 0) < 3 and (s.get("lead_fix_sec") or 0) > 0:
-                # 2.3.6：以前搬過的歌，先檢查有沒有把沒歌詞的間奏、尾奏誤搬到主唱（背景、直播中暫停）
-                jobs.submit("process", sid, P.lead_fix_job(sid, after=prerender_key), label="leadfix")
-                time.sleep(0.5)
+            try:   # 歌詞還在調整中（10 分鐘內改過）：等改完再檢查一次就好，不要每改一次就重讀整首音檔
+                if s.get("lead_fix") == P.LEAD_FIX_V and time.time() - (d / "lyrics.lrc").stat().st_mtime < 600:
+                    continue
+            except OSError:
+                pass
+            mark = (sid, P._lrc_stamp(d))
+            if mark in _LEAD_TRIED:
                 continue
+            _LEAD_TRIED.add(mark)
             try:
                 lead = P.read_audio(P.stem_path(d, "lead"), sr=P.PITCH_SR, mono=True)
                 back = P.read_audio(P.stem_path(d, "back"), sr=P.PITCH_SR, mono=True)
-                g, sec, stats = P._lead_gap_gain(lead, back, P.PITCH_SR, P._lyric_spans(d))
+                g, sec, stats = P.lead_gap_check(d, lead, back, P.PITCH_SR)
             except Exception as e:
                 P.log_error("lead_fix_sweep", e)
                 continue
             if g is None:
                 switched = P._split_note(d, stats)
-                P.update_meta(d, lead_fix=P.LEAD_FIX_V, lead_fix_sec=0, lead_fix_lrc=P._lrc_stamp(d))
+                P.update_meta(d, lead_fix=P.LEAD_FIX_V, lead_fix_sec=0, lead_fix_lrc=P._lrc_stamp(d), block_fix=P.BLOCK_FIX_V)
                 if switched and s.get("steps", {}).get("pitch"):
                     jobs.submit("process", sid, P.process_song(sid, ["pitch"]), label="leadfix")
             else:
@@ -2457,6 +2462,44 @@ def _lead_fix_scan() -> None:
             time.sleep(0.5)
     except Exception as e:
         P.log_error("lead_fix_sweep", e)
+
+
+def storage_cleaner() -> None:
+    """2.4.4：自動清掉歌曲庫裡用不到的檔案（規則見 P.clean_song）。開程式 1 分鐘後清一次，之後每 10 分鐘看一次。
+    移調版本：平常閒置 30 分鐘就清；直播中放寬到 12 小時，同一場再唱到不用重算。正在處理的歌不碰。"""
+    time.sleep(60)
+    while True:
+        try:
+            _clean_library()
+            P.list_songs()
+            P.save_song_cache()
+        except Exception as e:
+            P.log_error("storage_cleaner", e)
+        time.sleep(600)
+
+
+def _clean_library() -> int:
+    idle = 12 * 3600 if P.live_status()["hold"] else 1800
+    freed = n = 0
+    for d in list(P.LIB.iterdir()):
+        if P.STORAGE.get("moving"):
+            break
+        if not d.is_dir() or not (d / "meta.json").exists():
+            continue
+        busy = {j.get("song") for j in jobs.active() + vjobs.active() if j["status"] in ("queued", "running")}
+        if d.name in busy:
+            continue
+        try:
+            got = P.clean_song(d, _VARIANT_USED.get(d.name, 0.0), idle)
+        except Exception as e:
+            P.log_error(f"clean {d.name}", e)
+            continue
+        if got:
+            freed += got
+            n += 1
+    if freed:
+        print(f"[storage] 清掉 {n} 首歌用不到的移調版本與暫存，釋放 {freed / 1e6:.0f} MB", flush=True)
+    return freed
 
 
 def unfinished_sweep() -> None:
@@ -2532,23 +2575,34 @@ def live_light_upgrade() -> None:
 
 
 def loudness_backfill() -> None:
-    """舊歌曲在背景補量各音軌組合的響度（每首約 2～3 秒）。
-    有處理工作在跑時先暫停，不和分軌、辨識搶資源；沒補到的歌第一次開啟時會當場量。"""
+    """在背景補量各音軌組合的響度（每首約 2～3 秒）：還沒量過的，還有
+    2.4.5：量過之後分軌又改寫過的（主唱搬回、精細處理…），不然播放時照舊的數字調音量，會比別首大聲或小聲。
+    平常只看檔案時間，很快；直播中、有處理工作在跑時暫停。"""
     time.sleep(60)
-    try:
-        dirs = [d for d in P.LIB.iterdir() if d.is_dir() and (d / "meta.json").exists()]
-    except OSError:
-        return
-    for d in dirs:
-        while any(j["status"] == "running" for j in jobs.active() + vjobs.active()):
-            time.sleep(30)
+    while True:
         try:
-            meta = P.read_meta(d)
-            if meta.get("steps", {}).get("separate") and not meta.get("combo_lufs"):
-                P.measure_stem_loudness(d)
-                time.sleep(1)
-        except Exception as e:
-            P.log_error("loudness_backfill", e)
+            dirs = [d for d in P.LIB.iterdir() if d.is_dir() and (d / "meta.json").exists()]
+        except OSError:
+            dirs = []
+        n = 0
+        for d in dirs:
+            try:
+                meta = P.read_meta(d)
+                if not meta.get("steps", {}).get("separate") or not P._stems_sig(d) \
+                        or (meta.get("combo_lufs") and meta.get("combo_lufs_sig") == P._stems_sig(d)):
+                    continue
+                while P.live_status()["hold"] or P.STORAGE.get("moving") \
+                        or any(j["status"] == "running" for j in jobs.active() + vjobs.active()):
+                    time.sleep(15)
+                if d.name not in _LOUD_BUSY:
+                    P.measure_stem_loudness(d)
+                    n += 1
+                    time.sleep(1)
+            except Exception as e:
+                P.log_error("loudness_backfill", e)
+        if n:
+            print(f"[loudness] 重新量了 {n} 首歌的音量", flush=True)
+        time.sleep(600)
 
 
 # GitHub 上有比較新的版本時，latest 是新版的版本號。can_install＝可以在程式裡一鍵更新；
@@ -2645,14 +2699,19 @@ def update_install():
 def main():
     P.LIB.mkdir(exist_ok=True)
     watch_parent()
-    resume_downloads()
+    P.load_song_cache()
     threading.Thread(target=prefetcher, daemon=True, name="prefetch").start()
     threading.Thread(target=loudness_backfill, daemon=True, name="loudness").start()
     threading.Thread(target=live_light_upgrade, daemon=True, name="live-light").start()
     threading.Thread(target=lead_fix_sweep, daemon=True, name="lead-fix").start()
-    restore_queue()   # 先排回上次的佇列，再開始存新的
+
+    def restore():   # 要讀整個歌曲庫，放背景做，畫面不用等它
+        resume_downloads()
+        restore_queue()   # 先排回上次的佇列，queue_saver 才開始存新的
+    threading.Thread(target=restore, daemon=True, name="restore").start()
     threading.Thread(target=queue_saver, daemon=True, name="queue-saver").start()
     threading.Thread(target=unfinished_sweep, daemon=True, name="unfinished").start()
+    threading.Thread(target=storage_cleaner, daemon=True, name="storage-cleaner").start()
     threading.Thread(target=remove_duet_leftovers, daemon=True, name="cleanup").start()
     threading.Thread(target=fix_hui_library, daemon=True, name="fix-hui").start()
     threading.Thread(target=twp_fix_library, daemon=True, name="fix-twp").start()
