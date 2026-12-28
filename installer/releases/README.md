@@ -1,4 +1,30 @@
-# 整合版 2.4.5 — 閒置自動背景音樂
+# 整合版 2.4.6 — 上游 2.4.5 與 VST 自動模式修正
+
+2026-12-28；上游 `c765e19ebfc2776657cbad7d7db4d6c24d130005`；程式來源 `82aeece8876d6017e690f37db6c27d572e56a7d9`。只更新 `leihu-song-request-sync`，Mac 發佈另在 `macos-upstream`。
+
+- **已有整合版：[Update.exe](./LeihuLiantai-windows-ai-choice-2.4.6-Update.exe)**
+- [首次安裝／修復用 Setup.exe](./LeihuLiantai-windows-ai-choice-2.4.6-Setup.exe)
+- [完整移除工具](./LeihuLiantai-windows-ai-choice-2.4.6-CleanUninstall.exe)
+
+合併上游主唱＋合音對齊、線上時間參考、安靜段落及未唱重複句判斷、響度背景重算與最多 +24 dB、啟動／歌曲清單加速及暫存清理。保留所有舊歌詞工具（辨識語言、重新辨識、逐句面板及獨立視窗）；YouTube 下載、全部 AI／模型／對齊選擇、手動品質／並行、雙向點歌／點歌者／KEY、每首歌音量、錄音分享與背景音樂均保留。已完成的歌曲不需重新處理。
+
+## LeihuLiveVocal 自動 TALK／SING
+
+背景音樂繼續播放時為 TALK；練唱播放為 SING，暫停、播完或關閉視窗後回 TALK。修正被遮住的視窗停止畫面更新時不送狀態、閒置視窗覆寫練唱狀態，以及過期狀態卡住的問題。背景音樂仍在練唱時暫停、停止後原位置續播。
+
+附上的 DLL 僅作靜態介面分析，未執行、修改或重新散布。LeihuLiveVocal/1.0 固定讀 `127.0.0.1:8765/api/overlay`，以簡化字串掃描判斷 playing；伺服器現在優先送出並隔開這個布林值，避免長歌詞截斷或其他 true 欄位誤判。**DLL 不需更換；請啟用 AutoLink，確認啟動網址是 8765。若舊程式占用該埠，先關閉舊程式再開新版。**
+
+## 更新與驗證
+
+先儲存錄音、關閉練唱台，再執行 Update.exe 選原安裝資料夾。適用整合版 1.4.4～2.4.6；僅覆蓋程式，不重裝 Python、套件或模型，保留歌曲、背景音樂、錄音與設定。首次安裝請用 Setup.exe。
+
+Python 285 項中 281 通過、4 項環境限定略過；JavaScript 37 項及三個 smoke 通過。Chromium／Flask／合成音訊驗證背景播放與原位置續播、VST 相容 HTTP 狀態的 TALK→SING→TALK、自然播完、關閉視窗、多視窗與停止動畫更新、逐句調整視窗、所有 AI 對齊選擇／完成提示、YouTube 匯入／搜尋、雙向點歌與點歌者保留，沒有頁面程式錯誤。VST 本體及 Windows 原生音效裝置仍需實機驗收。
+
+三個 EXE 完整性通過；Setup／Update 的 43 個程式檔逐一符合來源，未包含歌曲、錄音、模型、個人設定或金鑰。Update.exe：3,314,999 bytes；SHA-256 `4bb0b76a0c593276a91e741652aa471543aa91ad7a59edfcf3ebfe8bb79a2bb6`。下載 manifest 的大小與 SHA-256 已核對。
+
+---
+
+# 歷史：整合版 2.4.5 — 閒置自動背景音樂
 
 2026-12-22 更新，只發佈至 `leihu-song-request-sync` 分支。
 
