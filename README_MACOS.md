@@ -1,10 +1,10 @@
 # Mac 安裝與使用
 
-本分支來自原始上游 2.4.5（`c765e19ebfc2776657cbad7d7db4d6c24d130005`），Mac build 2，目標為 Apple Silicon 與 Intel。
+本分支來自原始上游 2.5.0（`c749315b6d643364d4aad05f6a8d48316d0fb702`），Mac build 3，目標為 Apple Silicon 與 Intel。
 
 **目前是未經 Apple 簽署／公證的開發測試版本，尚無通過 Gatekeeper 驗證的正式安裝包。** 先前直接雙擊 `.command` 的使用者安裝說明不完整；macOS 可能阻擋這些下載的腳本。簽署與公證由發佈維護者負責，使用者不需申請開發者帳號。正式發佈要求見 [簽署與公證流程](tools/MACOS_NOTARIZATION.md)。
 
-本次僅合併上游 2.4.5 的對齊精度、音量重算、啟動與磁碟效能改善，功能與介面採用最新上游，另保留必要 macOS 平台適配。不加入 Windows 整合分支的點歌同步、背景音樂、其他自訂功能或 VST 相容修正。Windows DLL 不適用 macOS。
+本次合併上游 2.5.0 合唱測試版、逐句調整視窗、歌詞標音、切歌錄音、匯出檔名與效能修正，功能與介面採用最新上游，另保留必要 macOS 平台適配。不加入 Windows 整合分支的點歌同步、背景音樂、其他自訂功能或 VST 相容修正。Windows DLL 不適用 macOS。
 
 ## 環境
 

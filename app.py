@@ -25,7 +25,7 @@ import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import macos_runtime as MR
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.4.5"
+VERSION = "2.5.0"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -60,7 +60,8 @@ def index():
 class _QuietPolls(logging.Filter):
     """畫面每 1～5 秒會來問一次狀態，這些成功的例行請求不寫進 logs/app.log（不然一個月就幾十 MB，
     也蓋掉真正有用的訊息）。失敗的照樣記。"""
-    QUIET = ('"GET /api/status', '"GET /api/overlay', '"POST /api/overlay', '"GET /api/hotkeys/', '"GET /static/', '"GET /api/mac/hotkeys/poll')
+    QUIET = ('"GET /api/status', '"GET /api/overlay', '"POST /api/overlay', '"GET /api/hotkeys/', '"GET /static/',
+             '"POST /api/duet/live', '"GET /api/timing/', '"POST /api/timing/state', '"GET /api/mac/hotkeys/poll')
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
@@ -762,6 +763,9 @@ def rename(sid):
     if "lyrics_language" in body:   # 這首歌的辨識語言；null＝依設定
         v = body.get("lyrics_language")
         changes["lyrics_language"] = v if v in ("", "zh", "ja", "en", "ko", "yue") else None
+    if isinstance(body.get("duet_parts"), list):   # 2.5.0 合唱：哪一句誰唱（0 一起、1 房主、2 對方），依歌詞文字記
+        changes["duet_parts"] = [[str(x[0])[:200], int(x[1])] for x in body["duet_parts"][:600]
+                                 if isinstance(x, list) and len(x) == 2 and x[1] in (0, 1, 2)]
     meta = P.update_meta(d, **changes)
     if "key" in changes:
         prerender_key(sid)
@@ -857,8 +861,12 @@ def get_lyrics(sid):
                 P.atomic_write_text(d / n, j)
                 t = j
         return t
+    lrc = rd("lyrics.lrc")
+    lang = P.lyrics_language(lrc, meta.get("language"))
+    if lang != meta.get("language"):
+        P.update_meta(d, language=lang)
     meta = P.read_meta(d)
-    return jsonify(lrc=rd("lyrics.lrc"), auto=rd("lyrics_auto.lrc"), online=rd("lyrics_online.lrc"),
+    return jsonify(lrc=lrc, auto=rd("lyrics_auto.lrc"), online=rd("lyrics_online.lrc"),
                    source=meta.get("lyrics_source"), online_info=meta.get("lyrics_online"),
                    unreliable=not P.recognition_reliable(meta),
                    recognized=meta.get("lyrics_recognized") is not False or (d / "lyrics_auto.lrc").exists(),
@@ -1326,14 +1334,12 @@ def take_export(sid, tid):
     SH.load_take(d, tid)
     title = P.read_meta(d).get("title", "我的演唱")
     base = P.downloads_dir() / P.APP_NAME / f"{_safe_name(title)[:50]}_我的演唱_{tid[:13]}"
-    sib = tuple("." + f for f in ("wav", "mp3", "mp4") if f in opts["formats"]) + (("_成績卡.png",) if "png" in opts["formats"] else ())
-    if any((base.with_name(base.name + s) if s.startswith("_") else base.with_suffix(s)).exists() for s in sib):
-        n = 2   # 同一次錄音匯出過：這次的檔名加上編號，不覆蓋上次的
-        while any((base.with_name(f"{base.name} ({n}){s}") if s.startswith("_") else base.with_name(f"{base.name} ({n})").with_suffix(s)).exists() for s in sib):
-            n += 1
-        base = base.with_name(f"{base.name} ({n})")
-    files = ([str(base.with_name(base.name + "_成績卡.png"))] if "png" in opts["formats"] else []) + \
-        [str(base.with_suffix("." + f)) for f in ("wav", "mp3", "mp4") if f in opts["formats"]]
+    sib = ["." + f for f in ("wav", "mp3", "mp4") if f in opts["formats"]] + (["_成績卡.png"] if "png" in opts["formats"] else [])
+    stem, n = base.name, 2   # 副檔名直接接在後面：歌名可能有「.」（No.1），用 with_suffix 會被切掉
+    while any(base.with_name(base.name + s).exists() for s in sib):   # 同一次錄音匯出過：加上編號，不覆蓋上次的
+        base = base.with_name(f"{stem} ({n})")
+        n += 1
+    files = [str(base.with_name(base.name + s)) for s in reversed(sib)]
     jid = jobs.submit("export", sid, lambda report: SH.export_take(d, tid, opts, base, report), label=tid)
     return jsonify(job=jid, files=files)
 
@@ -1776,6 +1782,93 @@ def overlay_get():
     return jsonify(out)
 
 
+# ---------------------------------------------------------------- 2.5.0 合唱
+# 兩台練唱台直接互連，聲音不經過這裡；這裡只做兩件事：
+#   1. 把目前 KEY／速度的分軌壓小，讓畫面傳給對方（對方只放在記憶體，離開就沒了）
+#   2. 把畫面混好的直播聲音轉給 OBS 的「瀏覽器」來源（/duet-live）
+DUET_TMP = Path(tempfile.gettempdir()) / "LeihuLiantai-duet"
+DUET_RATE = {"inst": "160k", "lead": "64k", "back": "64k"}   # 一首約 6 MB
+_duet_lock = threading.Lock()
+_duet_cv = threading.Condition()
+DUET_LIVE = {"q": [], "seq": 0, "n": 0}   # q：最近幾秒的聲音；n：有幾個 OBS 來源在聽
+
+
+@app.get("/api/songs/<sid>/duet/<stem>")
+def duet_stem(sid, stem):
+    d = P.song_dir(sid)
+    if stem not in P.STEMS:
+        abort(404)
+    key, speed = _key_speed()
+    src = P.stem_path(P.variant_dir(d, key, speed), stem)
+    if not src.exists():
+        abort(404)
+    _VARIANT_USED[sid] = time.time()
+    out = DUET_TMP / f"{sid}_{key}_{round(speed * 100)}_{stem}_{int(src.stat().st_mtime)}.ogg"
+    if not out.exists():
+        DUET_TMP.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex[:6]}.tmp.ogg")
+        try:
+            SH._run([SH._ffmpeg(), "-y", "-loglevel", "error", "-i", str(src), "-c:a", "libopus", "-b:a", DUET_RATE[stem],
+                     "-compression_level", "5", str(tmp)])
+            tmp.replace(out)
+        except Exception as e:   # 壓縮不了就傳原檔，只是比較慢
+            P.log_error("duet_stem", e)
+            tmp.unlink(missing_ok=True)
+            return _no_store(send_file(src, mimetype="audio/flac" if src.suffix == ".flac" else "audio/wav", max_age=0))
+    return _no_store(send_file(out, mimetype="audio/ogg", max_age=0))
+
+
+@app.post("/api/duet/clear")
+def duet_clear():
+    """離開合唱房：清掉傳給對方用的暫存檔。"""
+    with _duet_lock:
+        shutil.rmtree(DUET_TMP, ignore_errors=True)
+    return jsonify(ok=True)
+
+
+@app.get("/duet-live")
+def duet_live_page():
+    return send_from_directory(app.static_folder, "duet-live.html", max_age=0)
+
+
+@app.post("/api/duet/live")
+def duet_live_put():
+    data = request.get_data(cache=False)
+    with _duet_cv:
+        n = DUET_LIVE["n"]
+        if data and n:
+            DUET_LIVE["seq"] += 1
+            DUET_LIVE["q"].append((DUET_LIVE["seq"], data))
+            del DUET_LIVE["q"][:-80]
+            _duet_cv.notify_all()
+    return jsonify(n=n)
+
+
+@app.get("/api/duet/live/stream")
+def duet_live_stream():
+    idle = (0x4C445432).to_bytes(4, "little") + bytes(28)   # 沒有聲音的空包：讓 OBS 那邊關掉時這裡馬上知道
+
+    def gen():
+        with _duet_cv:
+            DUET_LIVE["n"] += 1
+            last = DUET_LIVE["seq"]
+        try:
+            yield idle
+            while True:
+                with _duet_cv:
+                    if DUET_LIVE["seq"] == last:
+                        _duet_cv.wait(1.0)
+                    out = [b for s, b in DUET_LIVE["q"] if s > last]
+                    last = DUET_LIVE["seq"]
+                yield b"".join(out) or idle
+        finally:
+            with _duet_cv:
+                DUET_LIVE["n"] -= 1
+                if not DUET_LIVE["n"]:
+                    DUET_LIVE["q"].clear()
+    return _no_store(app.response_class(gen(), mimetype="application/octet-stream"))
+
+
 # ---------------------------------------------------------------- 2.3.0 歌曲庫／模型搬移
 @app.get("/api/storage/location")
 def storage_location():
@@ -2196,6 +2289,75 @@ def open_app():
     return jsonify(ok=True, app=bool(exe))
 
 
+# ---------------------------------------------------------------- 逐句調整的獨立視窗（1.6.5）
+# 獨立視窗（/timing）和練唱畫面可能在不同的程式裡（桌面版視窗、Edge 視窗），所以透過伺服器轉送：
+# 練唱畫面把歌詞與播放時間送上來，獨立視窗用長輪詢讀；獨立視窗按的按鈕變成指令，練唱畫面用長輪詢收。
+# owner 是練唱畫面開視窗時產生的代號，指令只送給開它的那個畫面。
+TIMING: dict = {"state": {}, "sseq": 0, "cmds": [], "cseq": 0, "seen": {}}
+_TCOND = threading.Condition()
+
+
+@app.post("/api/timing/state")
+def timing_state_put():
+    body = request.get_json(force=True) or {}
+    owner = str(body.pop("owner", ""))[:20]
+    if not owner:
+        raise P.UserError("缺少 owner")
+    with _TCOND:
+        for o in [o for o, t in TIMING["seen"].items() if time.time() - t > 3600 and o != owner]:   # 很久沒開的調整視窗
+            TIMING["seen"].pop(o, None); TIMING["state"].pop(o, None)
+        st = TIMING["state"].setdefault(owner, {})
+        st.update(body)
+        TIMING["sseq"] += 1
+        st["seq"] = TIMING["sseq"]
+        _TCOND.notify_all()
+    return jsonify(ok=True)
+
+
+@app.get("/api/timing/state")
+def timing_state_get():
+    owner = request.args.get("owner", "")[:20]
+    after = int(request.args.get("after", 0) or 0)
+    with _TCOND:
+        TIMING["seen"][owner] = time.time()
+        _TCOND.wait_for(lambda: TIMING["state"].get(owner, {}).get("seq", 0) > after, timeout=15)
+        st = dict(TIMING["state"].get(owner, {}))
+    return jsonify(st)
+
+
+@app.post("/api/timing/cmd")
+def timing_cmd_put():
+    body = request.get_json(force=True) or {}
+    owner = str(body.get("owner", ""))[:20]
+    with _TCOND:
+        TIMING["seen"][owner] = time.time()
+        TIMING["cseq"] += 1
+        TIMING["cmds"] = TIMING["cmds"][-200:] + [{"seq": TIMING["cseq"], "owner": owner, "cmd": body.get("cmd") or {}}]
+        _TCOND.notify_all()
+    return jsonify(ok=True)
+
+
+@app.get("/api/timing/cmds")
+def timing_cmds_get():
+    owner = request.args.get("owner", "")[:20]
+    after = int(request.args.get("after", -1) or 0)
+
+    def mine():
+        return [c for c in TIMING["cmds"] if c["owner"] == owner and c["seq"] > after]
+    with _TCOND:
+        if after < 0:   # 第一次：從現在開始收
+            return jsonify(seq=TIMING["cseq"], cmds=[], alive=False)
+        _TCOND.wait_for(lambda: bool(mine()), timeout=20)
+        out = mine()
+        alive = time.time() - TIMING["seen"].get(owner, 0) < 40
+        return jsonify(seq=max([after] + [c["seq"] for c in out]), cmds=[c["cmd"] for c in out], alive=alive)
+
+
+@app.get("/timing")
+def timing_page():
+    return send_from_directory(P.ROOT / "static", "timing.html", max_age=0)
+
+
 @app.post("/api/open-url")
 def open_url():
     """用系統預設瀏覽器開啟開發者頁面（只允許固定的幾個網址）。"""
@@ -2614,7 +2776,8 @@ ASSET_PREFIX = "https://github.com/LeihuTW/Leihu-singsing/releases/download/"
 
 
 def _ver(s: str) -> tuple:
-    return tuple(int(x) for x in re.findall(r"\d+", s)[:3])
+    """版本比較用。測試版（2.5.0-test1）算比同號的正式版舊，正式版出來時才會提醒更新。"""
+    return tuple((*(int(x) for x in re.findall(r"\d+", s)[:3]), 0 if "test" in s.lower() else 1))
 
 
 def _installed_copy() -> bool:

@@ -1,6 +1,6 @@
 # 雷虎練唱台 macOS
 
-原始上游 [LeihuTW/Leihu-singsing](https://github.com/LeihuTW/Leihu-singsing) **2.4.5**（`c765e19`）的 macOS 移植版，分支 **`macos-upstream`**，支援 **Apple Silicon arm64 與 Intel x86_64**。現有 Windows 整合分支保留。
+原始上游 [LeihuTW/Leihu-singsing](https://github.com/LeihuTW/Leihu-singsing) **2.5.0**（`c749315`）的 macOS 移植版，分支 **`macos-upstream`**，支援 **Apple Silicon arm64 與 Intel x86_64**。現有 Windows 整合分支保留。
 
 ## 發佈狀態：未完成 Apple 簽署與公證
 
@@ -14,6 +14,8 @@
 - [正式簽署、公證與發佈驗收流程](tools/MACOS_NOTARIZATION.md)
 - [原始碼開發測試包與驗證紀錄](macos-installer/releases)
 
+本次為 Mac build 3，合併上游合唱測試版、逐句調整視窗、歌詞標音、切歌錄音、匯出檔名與效能修正。僅含上游功能與 Mac 平台適配。
+
 ## 保留的上游功能
 
 - 用 AI 模型把歌拆成**主唱、合音、伴奏**三軌（有顯示卡時用高品質 Roformer 模型分離主唱與合音）
@@ -24,6 +26,8 @@
 - 開麥克風時即時顯示你的音高，有音量表、增益與自動調整、防爆音；錄音後在本機**自動評分**，標出最需要練的句子
 - 把你的錄音和合音、伴奏混音後**匯出 MP3／WAV、直式影片（旋律線條＋歌詞）或成績卡圖片**，一鍵開啟 FB、IG、X、Threads 分享
 - 播放時自動**音量標準化**（LUFS），每首歌差不多大聲
+- **合唱（測試版）**：兩台練唱台用邀請碼直接連線，和別人即時一起唱；伴奏、歌詞、播放同步，人聲自動對齊，也有給 OBS 用的對齊聲音來源
+- **合唱（測試版）**：兩台練唱台以邀請碼連線，伴奏、歌詞、播放與 KEY 同步，並提供 OBS 聲音來源。
 - **批次加入**：多個 YouTube 網址、歌單網址、「歌手 歌名」搜尋或 Excel／CSV 歌單，依序排隊下載處理，可調整順序
 - 歌曲庫可自訂分類（例如中文歌、日文歌）並用關鍵字搜尋
 
@@ -39,7 +43,7 @@
 
 ## 驗證與原始來源
 
-Linux 的 15 項自動測試與 Chromium／Flask 瀏覽器驗證已通過：原生介面橋接、快捷鍵送到正確視窗、實際音訊播放／暫停、歌詞搜尋、MMS 儲存／低信心標記、CSV 匯出與上游 YouTube 解鎖／匯入／搜尋。原生 OS 邊界及聲學推論採受控測試資料。
+Linux 的 23 項自動測試與 Chromium／Flask 瀏覽器驗證已通過：原生介面橋接、快捷鍵送到正確視窗、實際音訊播放／暫停、歌詞搜尋、MMS 儲存／低信心標記、CSV 匯出與上游 YouTube 解鎖／匯入／搜尋。原生 OS 邊界及聲學推論採受控測試資料。
 
 `tests/` 驗證平台選擇、CPU provider、啟動與清理、原生資料夾參數、多視窗快捷鍵與更新資料保留。`.github/workflows/macos.yml` 為 Apple Silicon 與 Intel 各設原生安裝／載入檢查，模型不會在 CI 下載。原生硬體的麥克風、音效輸出、Quartz 權限及實際大型模型仍需 Mac 實機確認。
 
