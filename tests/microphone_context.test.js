@@ -18,7 +18,8 @@ class AudioContext {
   createMediaStreamDestination() { return {stream:{}}; }
 }
 const state={micGain:1,playing:true,speed:1,live:[]};
-const context=vm.createContext({window:{AudioContext},S:state,$:element,
+let nowMs=100;
+const context=vm.createContext({performance:{now:()=>nowMs+=40},window:{AudioContext},S:state,$:element,
  navigator:{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[{stop(){stopped++;}}],getAudioTracks:()=>[{label:'USB mic'}]})}},
  listMics(){},toast(message){throw Error(message);},micLevel(){},recTap:async()=>null,
  detect(buf,rate){detectedRate=rate;return 60;},cur:()=>10,keyHintAdd(){},refAt(){},judgeTick(){},

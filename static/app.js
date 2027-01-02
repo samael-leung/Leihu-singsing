@@ -48,6 +48,7 @@ applyFont(store.get("font", "huninn"));
 fetch("/api/config").then(r => r.json()).then(c => { applyFont(c.font); OUT_LABEL = c.audio_out || ""; MON_LABEL = c.monitor_out || ""; applySink(); }).catch(() => {});
 
 async function api(path, opts = {}) {
+  if (window.DUET) { const v = DUET.vfs(path, opts); if (v !== undefined) return v; }   // 2.5.0 合唱：對方傳來的歌只在記憶體裡
   const o = { ...opts };
   if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers = { "Content-Type": "application/json" }; o.method = o.method || "POST"; delete o.json; }
   const r = await fetch(path, o);
@@ -202,7 +203,9 @@ function libSearch() {
     renderSongs();
   }, 180);
 }
+$("#lib-q").addEventListener("compositionend", e => { LIB.q = e.target.value.trim().toLowerCase(); libSearch(); });
 $("#lib-q").addEventListener("input", e => {
+  if (e.isComposing) return;   // 注音還沒選字：先不搜尋
   LIB.q = e.target.value.trim().toLowerCase(); libSearch();
 });
 LIB.sort = store.get("libSort", "new");
@@ -438,12 +441,12 @@ function ftRange() {
 function ftEnv() {   // 主唱的音量包絡（每 0.02 秒），畫「歌聲音量」用
   const b = S.bufs && S.bufs.lead;
   if (!b) return null;
-  if (FT.env && FT.envSpeed === S.speed) return FT.env;
+  if (FT.env && FT.envBuf === b) return FT.env;   // 換歌、換 KEY 後要重算
   const d = b.getChannelData(0), hop = Math.round(b.sampleRate * 0.02), n = Math.floor(d.length / hop), env = new Float32Array(n);
   let mx = 1e-6;
   for (let i = 0; i < n; i++) { let s2 = 0; for (let j = i * hop; j < (i + 1) * hop; j += 4) s2 += d[j] * d[j]; env[i] = Math.sqrt(s2 / (hop / 4)); mx = Math.max(mx, env[i]); }
   for (let i = 0; i < n; i++) env[i] /= mx;
-  FT.env = env; FT.envSpeed = S.speed;
+  FT.env = env; FT.envBuf = b;
   return env;
 }
 const FT_RULER = 24, FT_LINES = 56;
@@ -810,7 +813,7 @@ function liveAction(act) {
   if (act === "next-song") return queueNext();
   if (act === "pause-all") return togglePauseAll();
   if (!S.song) return toast("還沒選歌");
-  if (act === "play") return S.playing || S.wantPlay ? pause() : play();
+  if (act === "play") return togglePlay();
   if (act === "now") return liveAdjust("cur");
   if (act === "next-line") return liveAdjust("next");
   if (act === "prev-line") return liveAdjust("prev");
@@ -884,11 +887,11 @@ function queuePrefetch(t) {
   api(`/api/songs/${id}/variant`, { json: songKeyFor(s) }).catch(() => {});
 }
 function queueAtEnd() {   // 一首唱完：自動載入清單的下一首（不自動播放）
-  if (!LIVE.on || !LIVE.queue.length) return;
+  if (!LIVE.on || !LIVE.queue.length || (window.DUET && DUET.guest)) return;
   const endedSong = S.song?.id, endedRequest = songOpenRequest;
   setTimeout(() => {
     // A newer Twitch/manual selection must survive a delayed local queue advance.
-    if (LIVE.on && !S.playing && S.song?.id === endedSong && songOpenRequest === endedRequest) queueNext();
+    if (LIVE.on && !S.playing && !S.wantPlay && S.song?.id === endedSong && songOpenRequest === endedRequest) queueNext();
   }, 1500);
 }
 
@@ -1810,7 +1813,9 @@ function fillRefLyrics(lrc) {
 }
 let songOpenRequest = 0;
 async function openSong(id, fromSongRequest = false) {
+  if (window.DUET && DUET.blocks(id)) return;
   const requestId = ++songOpenRequest;
+  S.openReq = requestId;
   if (!fromSongRequest) songRequestSync.beginSelection();
   try {
     pause();
@@ -1820,6 +1825,7 @@ async function openSong(id, fromSongRequest = false) {
     ]);
     if (requestId !== songOpenRequest) return;
     pause();
+    S.varPlay = false; S.audioReq = (S.audioReq || 0) + 1;
     S.bufs = {}; S.dur = 0;
     S.song = song; if (song.loudness_stale) waitLoudness(id); titles[id] = song.title; syncGroupBtn(); syncFlagBtns();
     { const e = LIB.songs.find(x => x.id === id);
@@ -1839,6 +1845,8 @@ async function openSong(id, fromSongRequest = false) {
     const saved = store.get(`song:${id}`, {});
     const useDefault = song.key_set_at && !(saved.at > song.key_set_at * 1000);
     S.key = clamp((useDefault ? song.key : saved.key) || 0, -6, 6); S.speed = useDefault ? 1 : saved.speed || 1;
+    if (song.duet) { S.key = song.duet.key; S.speed = song.duet.speed; }
+    if (window.DUET) DUET.loadParts(song);
     if (S.songVolumes && saved.vol) Object.assign(S.vol, saved.vol);
     S.t = 0; S.loopA = S.loopB = null; S.live = []; S.take = null; S.takeBuf = null; judgeReset(); syncLoopBtn();
     keyHintReset();
@@ -1907,6 +1915,7 @@ async function loadAudio() {
     busy.textContent = "解碼音訊…";
     const ctx = ac();
     const stems = await Promise.all(["lead", "back", "inst"].map(async s => {
+      const got = window.DUET && DUET.stem(id, s); if (got) return ctx.decodeAudioData(got);
       const r = await fetch(`/api/songs/${id}/audio/${s}?${q}`);
       if (!r.ok) throw new Error("讀不到分軌檔");
       return ctx.decodeAudioData(await r.arrayBuffer());
@@ -1925,6 +1934,7 @@ async function loadAudio() {
     if (req === S.audioReq) {
       S.loadingAudio = false; S.dirty = true;
       if (!S.wantPlay && !S.playing) globalThis.backgroundMusic?.setBusy(false);
+      if (window.DUET && S.bufs.inst) DUET.songLoaded();   // 合唱：把這首傳給對方（對方這邊則是回報載好了）
       if (S.wantPlay && S.bufs.inst) play();   // 載入期間按過播放：現在開始
     }
   }
@@ -1972,7 +1982,8 @@ function stopNodes() {
   for (const n of Object.values(S.nodes)) { try { n.src.stop(); } catch {} n.src.disconnect(); }
   S.nodes = {};
 }
-function play() {
+function play(o) {
+  if (window.DUET && DUET.asks(o, "play")) return;
   globalThis.backgroundMusic?.setBusy(true);
   if (S.loadingAudio || !S.bufs.inst) {
     // 1.4.9：剛開歌或換 KEY 時分軌還在載入，以前按了沒反應；現在先記下來，載入完自動開始播放
@@ -1985,11 +1996,17 @@ function play() {
   const c = ac(); c.resume();
   stopNodes();
   if (S.t >= S.dur - 0.05) S.t = 0;
-  if (S.autoSkip && S.t < 0.05 && S.loopA == null) {   // 從頭播放時自動跳過前奏
+  if (S.autoSkip && S.t < 0.05 && S.loopA == null && !(o && o.duet)) {   // 從頭播放時自動跳過前奏
     const t = introSkipTime();
     if (t != null && t >= 0.5) S.t = t;
   }
-  const now = c.currentTime + 0.06;
+  let now = c.currentTime + 0.06;
+  if (o && o.when) now = o.when;
+  else if (window.DUET && DUET.linked) {   // 2.5.0 合唱：由合唱房決定兩邊一起開始的時間
+    const b = DUET.begin();
+    if (b === null) { S.playing = false; return; }
+    if (b) now = b.when;
+  }
   const pos = S.t / S.speed;
   const srcs = { lead: S.bufs.lead, back: S.bufs.back, inst: S.bufs.inst, guide: S.guide };
   for (const [k, buf] of Object.entries(srcs)) {
@@ -2139,6 +2156,7 @@ async function setupMonitor() {
   await S.mon.el.setSinkId(d.deviceId);
   await S.mon.el.play();
   S.mon.ok = true;
+  if (window.DUET) DUET.monitor();
   syncMonGain();
   return true;
 }
@@ -2195,24 +2213,31 @@ $("#sd-show").onclick = () => sheetFirst && api("/api/reveal", { json: { path: s
 $("#sd-close").onclick = () => { $("#sheet-dlg").hidden = true; };
 $("#sheet-dlg").addEventListener("click", e => { if (e.target.id === "sheet-dlg") $("#sd-close").click(); });
 
-function pause() {
+function pause(o) {
   if (S.wantPlay) { S.wantPlay = false; $("#play").textContent = "播放"; }
+  const was = S.playing;
   if (S.playing) S.t = cur();
   stopNodes(); S.playing = false;
   overlaySync(true);
+  if (window.DUET) DUET.paused(was, o);
   $("#play").textContent = "播放";
   if (S.rec) stopRecording();
   globalThis.backgroundMusic?.setBusy(false);
   S.dirty = true;
 }
+function togglePlay() {
+  if (window.DUET && DUET.toggle()) return;   // 合唱時對方按的：交給房主，兩邊一起動
+  if (S.playing || S.wantPlay) pause(); else play();
+}
 function seek(t) {
+  if (window.DUET && DUET.asks(null, "seek", clamp(t, 0, S.dur || 0))) return;
   S.t = clamp(t, 0, S.dur || 0);
   S.live = []; JG.done.clear(); JG.combo = 0;
   if (S.playing) play();
   if (S.rec) splitRecording();   // 錄音中跳轉：從新位置重新對齊
   S.dirty = true;
 }
-$("#play").onclick = () => (S.playing || S.wantPlay ? pause() : play());
+$("#play").onclick = () => togglePlay();
 
 /* 2.3.5：歌詞開頭的「歌名 - 歌手」標題行、作詞作曲這類資訊行（線上歌詞常有，例如「五天幾年 - 林凡」在 0:02） */
 const CREDIT_RE = /^\s*(作词|作曲|编曲|作詞|編曲|制作人|製作人|制作|製作|监制|監製|演唱|原唱|词|詞|曲|混音|录音|錄音|和声|和聲|吉他|贝斯|貝斯|鼓|弦乐|弦樂|出品|发行|發行|OP|SP|Lyrics|Composer|Arranger|Producer)\s*[:：]/i;
@@ -2266,16 +2291,21 @@ $("#loop-btn").onclick = () => {
 };
 
 async function changeVariant(key, speed) {
-  const wasPlaying = S.playing;
+  if (window.DUET && DUET.asks(null, "variant", { key, speed })) { $("#key-sel").value = String(S.key); $("#speed").value = String(S.speed); return; }
+  const wasPlaying = S.playing || S.varPlay;   // 連續換兩次 KEY：第一次還沒載好，也算正在播
   const songT = cur();
   pause();
+  S.varPlay = wasPlaying;
   if (S.key !== clamp(key, -6, 6)) keyHintReset();
   S.key = clamp(key, -6, 6); S.speed = speed;
   $("#key-sel").value = String(S.key);
   $("#speed").value = String(S.speed);
   saveSongPrefs();
   computeRange();
-  await loadAudio();
+  const p = loadAudio(), req = S.audioReq;
+  await p;
+  if (req !== S.audioReq) return;   // 途中換了歌或又換 KEY：交給最新的那次
+  S.varPlay = false;
   S.t = songT;
   if (wasPlaying) play();
 }
@@ -2294,7 +2324,7 @@ $("#speed").onchange = e => changeVariant(S.key, +e.target.value);
 function saveSongPrefs() {
   if (typeof syncPresetSeg === "function") syncPresetSeg();
   store.set("lastVol", { lead: S.vol.lead, back: S.vol.back, inst: S.vol.inst, guide: S.vol.guide, take: S.vol.take });
-  if (S.song) {
+  if (S.song && !S.song.duet) {
     const pref = { ...store.get(`song:${S.song.id}`, {}), key: S.key, speed: S.speed, at: Date.now() };
     if (S.songVolumes) pref.vol = { ...S.vol };
     store.set(`song:${S.song.id}`, pref);
@@ -2776,10 +2806,10 @@ const JA_RE = /[぀-ヿ㐀-鿿々]/, KANJI_RE = /[㐀-鿿々〆ヶ]/;
 const toHira = s => s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
 function jaSong() {
   if (S.lyrLangUser && S.lyrLangUser !== "ja") return false;
-  if (S.lyrLang === "ja") return true;
   let k = 0, n = 0;
   for (const l of S.lines || []) for (const c of l.text) { if (/[぀-ヿ]/.test(c)) { k++; n++; } else if (/[㐀-鿿]/.test(c)) n++; }
-  return n > 0 && k / n >= 0.15;
+  // 2.5.0：以畫面上的歌詞為準。以前只看歌曲記錄的語言，中文歌先抓到日文歌詞、換回中文後還是一直標拼音
+  return n >= 10 ? k / n >= (S.lyrLang === "ja" ? 0.05 : 0.15) : S.lyrLang === "ja";
 }
 
 /* 平假名 → 羅馬拼音（平文式／Hepburn） */
@@ -3471,6 +3501,7 @@ async function startMic() {
     const label = stream.getAudioTracks()[0]?.label || "";
     $("#mic-state").textContent = `麥克風已開啟${label ? "（" + label + "）" : ""}。藍線是你現在的音高。`;
     listMics();   // 取得權限後才看得到裝置名稱
+    if (window.DUET) await DUET.micOn();
   } catch (e) {
     if (id && e && (e.name === "OverconstrainedError" || e.name === "NotFoundError")) {
       toast("找不到上次選的麥克風，改用系統預設");
@@ -3494,7 +3525,9 @@ function stopMic() {
 }
 function micFrame() {
   if (!S.mic) return;
-  if (++S.mic.tick % 2) return;
+  const nowMs = performance.now();   // 每秒約 30 次；以前跟著螢幕更新率跑，144 Hz 螢幕會多算一倍以上
+  if (nowMs - S.mic.tick < 30) return;
+  S.mic.tick = nowMs;
   S.mic.an.getFloatTimeDomainData(S.mic.buf);
   micLevel();
   const m = detect(S.mic.buf, mc().sampleRate);
@@ -3574,6 +3607,7 @@ function judgeTick() {
     if (JG.done.has(i) || t < p.e + 0.25) continue;
     JG.done.add(i);
     if (t - p.e > 2) continue;   // 跳轉過來時，前面沒唱的句子不評
+    if (window.DUET && DUET.noJudge(i)) continue;   // 合唱時輪到對方唱的句子不評
     const r = judgeLine(p);
     if (r) judgeShow(r);
   }
@@ -3723,12 +3757,12 @@ function beginRecorder() {
   if (S.mic.tap) {
     const sr = mc().sampleRate;
     const rec = { pcm: [], n: 0, sr, f0: Math.round(mc().currentTime * sr), f1: null, start: cur() - 0.06 * S.speed,
-                  key: S.key, speed: S.speed, t0: performance.now(), keep: true, quiet: false };
+                  sid: S.song.id, key: S.key, speed: S.speed, t0: performance.now(), keep: true, quiet: false };
     S.recs.push(rec); S.rec = rec;
     return;
   }
   const mr = new MediaRecorder(S.mic.dest.stream);   // 錄的是調過增益、防爆音後的聲音
-  const rec = { mr, chunks: [], start: cur() - 0.06 * S.speed, key: S.key, speed: S.speed,
+  const rec = { mr, chunks: [], sid: S.song.id, start: cur() - 0.06 * S.speed, key: S.key, speed: S.speed,
                 t0: performance.now(), keep: true, quiet: false };
   mr.ondataavailable = e => e.data.size && rec.chunks.push(e.data);
   mr.onstop = () => { if (rec.keep) uploadTake(rec); };
@@ -3737,6 +3771,7 @@ function beginRecorder() {
 }
 function startRecording() {
   if (!S.mic) return;
+  if (S.song && S.song.duet) return toast("這首歌是對方傳來的，不能在這裡錄音評分", 3000);
   if (S.loadingAudio || !S.bufs.inst) return toast("音訊還在載入，載入完再開始錄音");
   if (!S.playing) { if (S.loopA != null) S.t = S.loopA; S.live = []; play(); }
   judgeReset();
@@ -3783,10 +3818,11 @@ async function uploadTake(r) {
     fd.append("start", r.start.toFixed(3)); fd.append("key", r.key);
     fd.append("speed", r.speed); fd.append("duration", dur.toFixed(2));
     toast("錄音已上傳，正在評分…");
-    const res = await api(`/api/songs/${S.song.id}/takes`, { method: "POST", body: fd });
-    await refreshTakes();
+    const here = () => S.song && S.song.id === r.sid;   // 停止錄音後馬上換歌：還是存到錄的那首
+    const res = await api(`/api/songs/${r.sid}/takes`, { method: "POST", body: fd });
+    if (here()) await refreshTakes();
     await waitJob(res.job);
-    await refreshTakes(res.id);
+    if (here()) await refreshTakes(res.id);
   } catch (e) { toast(e.message); }
 }
 function encodeWav(x, sr) {
@@ -4130,7 +4166,7 @@ const cv = $("#roll");
 let colors = {};
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ["bg", "panel", "ink", "muted", "line", "lane", "lane-k", "melody", "voice", "good", "bad", "accent", "shade"]) colors[k] = cs.getPropertyValue(`--${k}`).trim();
+  for (const k of ["bg", "panel", "ink", "muted", "line", "lane", "lane-k", "melody", "voice", "peer", "good", "bad", "accent", "shade"]) colors[k] = cs.getPropertyValue(`--${k}`).trim();
 }
 readColors();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); S.dirty = true; });
@@ -4241,6 +4277,7 @@ function draw() {
     drawVoice(g, G, i => p.t0 + i * p.hop, i => arr[i], a, b, 1.8, 0.75, false, S.take.octave || 0);
   }
   // 即時麥克風
+  if (window.DUET) DUET.drawPeer(g, G);
   if (S.live.length) drawVoice(g, G, i => S.live[i].t, i => S.live[i].m ?? NaN, 0, S.live.length - 1, 2.6, 1, true);
 
   // 旋律上的逐字歌詞
@@ -4325,8 +4362,11 @@ function drawVoice(g, G, tAt, mAt, a, b, width, alpha, liveMode, octave = 0) {
   g.lineWidth = width; g.globalAlpha = alpha; g.lineCap = "round";
   let shift = liveMode ? (S.liveShift ?? 0) : octave * 12;
   let prev = null;
+  const right = G.tx(G.W) + 1;
   for (let i = a; i <= b; i++) {
-    const t = tAt(i), m = mAt(i);
+    const t = tAt(i);
+    if (t < G.left - 1 || t > right) { prev = null; continue; }   // 畫面外的不用算
+    const m = mAt(i);
     if (isNaN(m)) { prev = null; continue; }
     const ref = refAt(t);
     if (!isNaN(ref)) shift = 12 * Math.round((m - ref) / 12);
@@ -4397,6 +4437,7 @@ function updateLyrics(t) {
     const node = $(id), tx = ll ? ll.text : "";
     setLyrNode(node, tx, ll ? S.lines.indexOf(ll) : null);
   }
+  if (window.DUET) DUET.tags(i);
 }
 
 /* 1.6.5：逐句調整的獨立視窗。歌詞和播放時間經由伺服器送給 /timing，那邊按的按鈕變成指令送回來 */
@@ -4417,6 +4458,7 @@ async function openTimingPopup() {
   toast("已開啟逐句調整視窗，可以拉到旁邊、調整大小", 3500);
 }
 $("#timing-pop").onclick = openTimingPopup;
+$("#lv-pop").onclick = openTimingPopup;
 async function tpPoll() {
   TP.polling = true;
   let idle = 0;
@@ -4470,7 +4512,7 @@ const OV = { last: 0, sent: null, lines: "", busy: false, pending: false, seq: 0
 function overlaySync(force = false) {
   const now = performance.now();
   const active = !$("#view-practice").hidden && S.song;
-  const t = active ? cur() : 0;
+  const t = active ? Math.max(0, cur() - (window.DUET ? DUET.lag() : 0)) : 0;   // 合唱時直播那一路比較晚，歌詞跟著晚
   const st = { sid: active ? S.song.id : null, playing: !!(active && S.playing), rate: S.speed || 1, color: !!S.charColor, key: active ? S.key : 0 };
   const prev = OV.sent;
   const changed = !prev || prev.sid !== st.sid || prev.playing !== st.playing || prev.rate !== st.rate || prev.color !== st.color || prev.key !== st.key
@@ -4536,13 +4578,13 @@ function frame() {
   micFrame();
   setlistTick(S.playing ? cur() : 0);
   if (S.playing) queuePrefetch(cur());
-  overlaySync();
   tpSync();
+  overlaySync();
   dragFollow();
   if (S.dirty && !$("#view-practice").hidden) {
     S.dirty = false;
     const t = cur();
-    if (S.showMel) draw();
+    if (S.showMel && !document.body.classList.contains("live")) draw();   // 直播模式看不到旋律：不用畫
     updateLyrics(t); highlightTiming(t); updateCountdown(t);
     const tt = `${fmt(t)} / ${fmt(S.dur || 0, 0)}`;
     if (tt !== lastTimeText) { $("#time").textContent = tt; lastTimeText = tt; }
@@ -4665,7 +4707,7 @@ function setLineEnds() {
 
 document.addEventListener("keydown", e => {
   if ($("#view-practice").hidden || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
-  if (e.code === "Space") { e.preventDefault(); S.tap ? tapHit() : (S.playing || S.wantPlay ? pause() : play()); }
+  if (e.code === "Space") { e.preventDefault(); S.tap ? tapHit() : togglePlay(); }
   else if (e.code === "ArrowLeft") seek(cur() - 3);
   else if (e.code === "ArrowRight") seek(cur() + 3);
   // 2.3.3：九宮格 1／2／3 ＝ 上一句／這一句／下一句「從現在開始」（播放中邊聽邊對，暫停時也可以）
@@ -4935,6 +4977,7 @@ requestAnimationFrame(frame);
 api("/api/config").then(cfg => { if (!cfg.ai_setup_complete) openSettings(); }).catch(e => toast(e.message));
 
 const songRequestSync = new SongRequestSync({
+  suspended: () => !!window.DUET?.guest,
   request: body => api('/api/song-request/selection', body ? { json: body } : {}),
   listSongs: () => api('/api/song-request/library'),
   listRequestSongs: () => api('/api/song-request/catalog'),

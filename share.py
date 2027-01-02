@@ -532,6 +532,11 @@ def export_video(d: Path, info: dict, timing: dict, title: str, audio: Path, out
         proc.stdin.close()
     except BrokenPipeError:
         pass
+    except BaseException:   # 取消或畫面出錯：關掉 ffmpeg，刪掉做到一半的影片
+        proc.kill()
+        proc.wait()
+        out.unlink(missing_ok=True)
+        raise
     err = proc.stderr.read().decode("utf-8", "replace")
     if proc.wait():
         raise P.UserError("影片轉檔失敗：" + err[-300:])
@@ -661,7 +666,7 @@ def export_take(d: Path, tid: str, opts: dict, out_base: Path, report) -> list[s
     y, sr, timing = mix_take(d, tid, opts)
     for f in ("wav", "mp3"):
         if f in fmts:
-            paths.append(str(export_audio(y, sr, out_base.with_name(out_base.name + "." + f))))
+            paths.append(str(export_audio(y, sr, out_base.with_name(f"{out_base.name}.{f}"))))
     if "mp4" in fmts:
         report("準備影片", 0.15)
         tmp = out_base.with_name(out_base.name + ".mix.wav")

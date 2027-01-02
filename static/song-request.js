@@ -113,8 +113,8 @@
 
   class SongRequestSync {
     constructor({ request, listSongs, openSong, status, loadLinks = async () => [],
-      saveLink = async () => {}, listRequestSongs = async () => [], choices = () => {} }) {
-      Object.assign(this, { request, listSongs, openSong, status, loadLinks, saveLink, listRequestSongs, choices });
+      saveLink = async () => {}, listRequestSongs = async () => [], choices = () => {}, suspended = () => false }) {
+      Object.assign(this, { request, listSongs, openSong, status, loadLinks, saveLink, listRequestSongs, choices, suspended });
       this.links = null;
       this.unresolved = null;
       this.enabled = false;
@@ -135,7 +135,7 @@
       this.choices([]);
     }
     selected(song) {
-      if (!this.enabled) return;
+      if (!this.enabled || this.suspended() || song.duet) return;
       const source = this.unresolved?.source || [...(this.links || [])].reverse().find(link => link.songId === song.id);
       this.pending = { id: song.id, title: source?.title || song.yt_track || song.lyrics_online?.track || cleanTitle(song.title),
         artist: source ? source.artist || '' : artistOf(song), binding: this.unresolved, known: !!source };
@@ -162,9 +162,10 @@
     endSelection() { this.selecting = false; }
     async tick() {
       if (!this.enabled || this.busy || this.selecting) return;
+      if (this.suspended()) { this.status("合唱客席期間暫停點歌同步"); return; }
       this.busy = true;
       const generation = this.generation;
-      const active = () => this.enabled && this.generation === generation;
+      const active = () => this.enabled && !this.suspended() && this.generation === generation;
       try {
         if (!this.links) this.links = await this.loadLinks();
         if (!active()) return;

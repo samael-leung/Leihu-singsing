@@ -74,6 +74,7 @@ DEFAULT_CONFIG = {
     "global_hotkeys": True,   # Windows 全域快捷鍵；設定改動會自動重新註冊
     "audio_out": "",   # 音樂輸出裝置名稱；空字串＝系統預設
     "monitor_out": "",   # 「原唱只給我聽」時，自己聽的裝置（耳機）名稱
+    "duet_ice": [],   # 2.5.0 合唱：兩邊網路不能直連時，自備中繼伺服器（進階；[{"urls": "turn:…", "username": "…", "credential": "…"}]）
     "font": "huninn",   # 介面與歌詞字體：huninn（內建 jf open 粉圓）／kai（楷書）／sans（黑體）
     "pitch_model": "auto",
     "ai_mode": "local",
@@ -1003,7 +1004,7 @@ def new_youtube_song(url: str, title: str = "") -> str:
 def _upgrade_ytdlp() -> None:
     import subprocess
     subprocess.run([sys.executable, "-m", "pip", "install", "-U", "yt-dlp", "--disable-pip-version-check"],
-                   capture_output=True, timeout=300)
+                   capture_output=True, timeout=300, creationflags=0x08000000 if sys.platform == "win32" else 0)
 
 
 def step_youtube(d: Path, url: str, report) -> None:
@@ -2477,7 +2478,7 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
         except (JobCancelled, G.GpuStalled):
             raise
         except Exception as e:
-            if not (hq and autocast) or "out of memory" in str(e).lower():
+            if not (hq and autocast) or "out of memory" in str(e).lower() or type(e).__name__ == "GpuStalled":
                 raise
             # 混合精度在這張顯示卡上出問題：之後都改用一般精度，這首重新分一次
             _AUTOCAST["bad"] = True
@@ -2486,7 +2487,7 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     except (JobCancelled, G.GpuStalled):
         raise
     except Exception as e:
-        if not hq:
+        if not hq or type(e).__name__ == "GpuStalled":   # 顯示卡卡住：由 _step_separate 改用 CPU，不是模型的問題
             raise
         # 高品質模型下載失敗或顯示卡記憶體不夠：改用標準模型，不要整首失敗
         print(f"[separate] 高品質主唱分離失敗，改用標準模型：{type(e).__name__}: {e}", flush=True)
@@ -2594,7 +2595,7 @@ def _step_separate(d: Path, cfg: dict, report) -> None:
                 report("顯示卡太忙：改用 CPU 輕量處理（之後自動補做高品質）", 0.08)
                 separate_uvr(d, cfg, report)
             method = "uvr"
-        except JobCancelled:
+        except JobCancelled:   # 停止、暫停、讓出顯示卡：不是分離失敗
             raise
         except Exception as e:
             traceback.print_exc()
@@ -3982,7 +3983,8 @@ def gpu_busy_reason() -> str:
         GPU_LOAD["checked"] = now
         _sample_gpu_load()
     free = GPU_LOAD["free"]
-    if free is not None and free < GPU_MIN_FREE:
+    # 顯示卡本來就小（4～6 GB）時門檻跟著降，不然會一直被當成「被佔用」
+    if free is not None and free < min(GPU_MIN_FREE, 0.45 * (GPU_LOAD["total"] or 1e12)):
         return f"顯示卡記憶體只剩 {free / 1e9:.1f} GB（被其他程式佔用）"
     if GPU_LOAD["hot"] >= 2:
         return f"顯示卡已被其他程式用到 {GPU_LOAD['util']:.0f}%"
@@ -4581,17 +4583,26 @@ def lyric_queries(meta: dict) -> list[str]:
     return uniq[:3]
 
 
+_T2S_CC = None
+
+
 def to_simplified(text: str) -> str:
-    try:
-        from opencc import OpenCC
-    except ImportError:
-        return text
-    for conf in ("t2s", "t2s.json"):
+    global _T2S_CC
+    if _T2S_CC is None:   # 字典只載入一次（以前每次呼叫都重讀）
         try:
-            return OpenCC(conf).convert(text)
-        except Exception:
-            continue
-    return text
+            from opencc import OpenCC
+        except ImportError:
+            return text
+        for conf in ("t2s", "t2s.json"):
+            try:
+                _T2S_CC = OpenCC(conf)
+                break
+            except Exception:
+                continue
+    try:
+        return _T2S_CC.convert(text) if _T2S_CC else text
+    except Exception:
+        return text
 
 
 _CREDIT = re.compile(r"^\s*(作词|作曲|编曲|作詞|編曲|制作人|製作人|制作|製作|监制|監製|演唱|原唱|词|詞|曲|混音|录音|錄音|和声|和聲|"
@@ -4639,7 +4650,7 @@ def similarity(recognized: str, candidate: str) -> float | None:
     return round(sum(x.size for x in m.get_matching_blocks()) / len(a), 3)
 
 
-USER_AGENT = "LeihuLiantai/2.4.6 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
+USER_AGENT = "LeihuLiantai/2.5.1 (+https://github.com/samael-leung/Leihu-singsing)"   # HTTP 標頭只能用英文字
 
 
 def _http_json(url: str, headers: dict | None = None, timeout: int = 8):
@@ -5093,6 +5104,15 @@ def guess_language(text: str) -> str:
     if re.search(r"[\u4e00-\u9fff]", text):
         return "zh"
     return "en" if re.search(r"[A-Za-z]", text) else ""
+
+
+def lyrics_language(text: str, known: str | None) -> str | None:
+    """歌曲記錄的語言和目前的歌詞對不上時，以歌詞為準（中文歌先抓到日文歌詞、後來換回中文）。"""
+    body = re.sub(r"\[[^\]]*\]|<[^>]*>", "", text or "")
+    if known != "ja" or len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", body)) < 10:
+        return known
+    kana, han = len(re.findall(r"[\u3040-\u30ff]", body)), len(re.findall(r"[\u3400-\u9fff]", body))
+    return known if kana >= 0.05 * (kana + han) else "zh"
 
 
 def is_info_note(text: str) -> bool:

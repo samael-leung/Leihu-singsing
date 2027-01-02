@@ -38,7 +38,10 @@ def record(model, tin, tout, purpose, song, active_provider=None):
     with _lock:
         data = _load()
         data['calls'] = (data['calls'] + [entry])[-2000:]
-        P.atomic_write_text(USAGE_PATH, json.dumps(data, ensure_ascii=False, indent=1))
+        try:
+            P.atomic_write_text(USAGE_PATH, json.dumps(data, ensure_ascii=False, indent=1))
+        except OSError as e:
+            P.log_error("usage.json", e)
     return entry
 
 

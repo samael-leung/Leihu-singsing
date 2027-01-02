@@ -212,3 +212,21 @@ test('confirmation for an old request cannot link a newly playing song', async (
   await sync.confirm(songs[0]);
   assert.equal(writes.length, 0); assert.equal(saved.length, 0);
 });
+
+test('duet guest suspends reads and never publishes a temporary guest song; normal sync resumes', async () => {
+ let suspended=true,reads=0;
+ const sync=new SongRequestSync({request:async()=>{reads++;return {revision:'r',nowPlaying:null}},listSongs:async()=>[],openSong:async()=>{},status(){},suspended:()=>suspended});
+ sync.setEnabled(true);sync.selected({id:'shared',title:'temporary',duet:{}});await sync.tick();
+ assert.equal(reads,0);assert.equal(sync.pending,null);
+ suspended=false;sync.selected({id:'shared',title:'temporary',duet:{}});assert.equal(sync.pending,null);
+ await sync.tick();assert.equal(reads,1);
+});
+
+test('joining duet while a queue request is pending prevents a stale response from opening or binding a song', async () => {
+ let suspended=false,finish;const opens=[],writes=[];
+ const sync=new SongRequestSync({request:body=>body?(writes.push(body),Promise.resolve({revision:'r2'})):new Promise(resolve=>finish=resolve),
+ listSongs:async()=>[{id:'local',title:'fixture'}],openSong:async id=>opens.push(id),status(){},suspended:()=>suspended});
+ sync.setEnabled(true);const work=sync.tick();await new Promise(resolve=>setImmediate(resolve));suspended=true;
+ finish({revision:'r1',nowPlaying:{title:'fixture'}});await work;
+ assert.deepEqual(opens,[]);assert.deepEqual(writes,[]);assert.equal(sync.busy,false);
+});
