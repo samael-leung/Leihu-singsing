@@ -1,12 +1,12 @@
 {
-  "version": "2.4.5",
-  "build": 2,
+  "version": "2.5.0",
+  "build": 3,
   "distribution": "source-preview",
   "apple_notarized": false,
   "asset": {
-    "name": "LeihuLiantai-macOS-2.4.5-2.zip",
-    "url": "https://raw.githubusercontent.com/samael-leung/Leihu-singsing/refs/heads/macos-upstream/macos-installer/releases/LeihuLiantai-macOS-2.4.5-2.zip",
-    "size": 3673026,
-    "sha256": "daf8620ea94460f7cb6149e3f53b33e27d826150c0b87bff1aa110cc24bba394"
+    "name": "LeihuLiantai-macOS-2.5.0-3.zip",
+    "url": "https://raw.githubusercontent.com/samael-leung/Leihu-singsing/refs/heads/macos-upstream/macos-installer/releases/LeihuLiantai-macOS-2.5.0-3.zip",
+    "size": 3724490,
+    "sha256": "49717621d6e7f30e6001c612d7f6a3c57b29d9b41f9d980143520d247e306e23"
   }
 }

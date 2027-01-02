@@ -1,3 +1,19 @@
+# macOS 原始上游移植版 2.5.0 — build 3
+
+2027-01-02；上游 `c749315b6d643364d4aad05f6a8d48316d0fb702`；程式來源 `7d7d21c0f52b0a2f61ace1242867f905a5c317a7`。支援 Apple Silicon 與 Intel，僅含上游功能與必要 macOS 平台適配。
+
+[新版原始碼測試 ZIP](./LeihuLiantai-macOS-2.5.0-3.zip) · [Mac 說明](../../README_MACOS.md)
+
+合併上游合唱測試版、逐句調整視窗、歌詞標音、切歌錄音、匯出檔名與效能修正；保留 Mac 原生資料夾選擇、快捷鍵、啟動器、CPU 套件及保留資料的更新流程。未加入 Windows 分支的背景音樂、點歌同步或 VST 自訂功能。
+
+23 項 Linux 測試通過；Chromium／Flask 驗證原生介面橋接、快捷鍵、音訊播放、MMS／歌詞、YouTube 隱藏解鎖匯入、CSV 匯出、新逐句視窗與合唱虛擬歌曲載入／播放／離房清理。55 個原始檔、ZIP 完整性、可執行腳本、檢查碼及更新時的歌曲／設定保留已驗證。
+
+**這是未經 Apple Developer ID 簽署或公證的原始碼測試包；尚無通過 Gatekeeper 的正式 Mac 安裝檔。** 原生 arm64／Intel CI 與實體麥克風、音效裝置及跨電腦真人合唱未完成驗收。
+
+SHA-256 見 [SHA256SUMS](./SHA256SUMS)。歷史測試包保留。
+
+---
+
 # macOS 原始上游移植版 2.4.5 — build 2
 
 2026-12-28；上游 `c765e19ebfc2776657cbad7d7db4d6c24d130005`；程式來源 `ca512d7`。只發佈至 `macos-upstream`，支援 Apple Silicon arm64 與 Intel x86_64 的安裝設定。
