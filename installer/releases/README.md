@@ -1,3 +1,23 @@
+# 整合版 2.5.1 — 合併上游 2.5.0，保留全部自訂功能
+
+2027-01-02；上游 `c749315b6d643364d4aad05f6a8d48316d0fb702`；程式來源 `0e673ea7a693a343f2ebcab3a6f8fa6289c0aab3`。
+
+- **已有整合版：[Update.exe](./LeihuLiantai-windows-ai-choice-2.5.1-Update.exe)**
+- [首次安裝／修復用 Setup.exe](./LeihuLiantai-windows-ai-choice-2.5.1-Setup.exe)
+- [完整移除工具](./LeihuLiantai-windows-ai-choice-2.5.1-CleanUninstall.exe)
+
+新增上游合唱測試版、逐句調整視窗入口；包含錄音切歌、中文歌詞標音、含句點的匯出檔名、GPU 忙碌讓路、取消影片匯出清理及播放效能修正。既有 YouTube 下載／播放清單、全部 AI／模型／對齊選擇、手動品質／並行、舊逐句工具、雙向點歌／點歌者／KEY、每首歌音量、背景音樂及 LeihuLiveVocal 自動模式均保留。合唱客席期間暫停點歌同步，避免記憶體中的客席歌曲被寫進點歌清單；離開客席恢復同步。已處理歌曲無需重新處理。
+
+先儲存錄音並關閉練唱台，Update.exe 選原安裝資料夾；保留歌曲庫、錄音、設定、金鑰、背景音樂與配對紀錄，不重裝 Python／套件／模型。更新支援整合版 1.4.4～2.5.1，也接受同一份已完成整合版安裝上暫裝的 2.5.0／2.5.0-test1～test3；缺少原整合版安裝紀錄或 Python 時請用 Setup.exe 修復。
+
+本檔只更新練唱台；點歌系統另在 [twitch-song-request-system](https://github.com/samael-leung/twitch-song-request-system/tree/leihu-song-request-sync) 更新到 2026.12-5。Mac 另在 `macos-upstream` 發佈上游 2.5.0 build 3。
+
+Python 289 項中 285 通過、4 項環境限定略過；JavaScript 50 項通過。Chromium／Flask 以合成音訊驗證雙向點歌、YouTube 匯入、舊／新逐句視窗、AI／MMS 工具、BGM 暫停續播、VST 相容 HTTP 的 TALK／SING、多視窗及被遮住視窗、合唱虛擬歌曲分軌載入／播放／客席選歌限制／離房清理，無頁面錯誤。未進行跨電腦真人合唱、VST 本體、Windows GUI／實體音效裝置或大型模型推論驗收。
+
+NSIS 安裝檔未簽章；封裝的 47 個程式檔與來源一致，SHA-256 見 [SHA256SUMS](./SHA256SUMS)。LeihuLiveVocal DLL 不需更換；沿用 AutoLink 與 8765 埠設定。
+
+---
+
 # 整合版 2.4.6 — 上游 2.4.5 與 VST 自動模式修正
 
 2026-12-28；上游 `c765e19ebfc2776657cbad7d7db4d6c24d130005`；程式來源 `82aeece8876d6017e690f37db6c27d572e56a7d9`。只更新 `leihu-song-request-sync`，Mac 發佈另在 `macos-upstream`。
